@@ -399,9 +399,13 @@
     "2026-11-27": {
       "count": 61,
       "uniques": 20
+    },
+    "2026-11-28": {
+      "count": 114,
+      "uniques": 45
     }
   },
-  "total_clones": 1366,
-  "total_uniques": 763,
-  "days_tracked": 100
+  "total_clones": 1480,
+  "total_uniques": 808,
+  "days_tracked": 101
 }

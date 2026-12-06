@@ -513,12 +513,12 @@ _CONTENT_TYPE_FORMAT = {
 
 @_content_tool
 @api.tool_errors("ad")
-async def get_ad_images(ad_id: Union[str, int], max_images: int = 4,
+async def get_ad_images(ad_id: Union[str, int], max_images: int = 4, offset: int = 0,
                         detail: Literal["low", "high"] = "low") -> list:
     """The ad's photos as images you can look at, up to
-    ``max_images`` (at most 10). Use them whenever the answer depends on what
-    the item looks like: condition, damage, completeness, or details only a
-    picture shows, such as a label or a screen.
+    ``max_images`` (at most 10) from ``offset`` on. Use them whenever the
+    answer depends on what the item looks like: condition, damage,
+    completeness, or details only a picture shows, such as a label or a screen.
 
     Args:
         ad_id: The ad id from a search.
@@ -533,9 +533,12 @@ async def get_ad_images(ad_id: Union[str, int], max_images: int = 4,
     # mainImageUrl is the app's 300x400 gallery size, referenceImageUrl the
     # 900x1200 original; either may be missing, so fall back to the other
     keys = ("referenceImageUrl", "mainImageUrl") if detail == "high" else ("mainImageUrl", "referenceImageUrl")
-    urls = [next(img[k] for k in keys if img.get(k)) for img in images if any(img.get(k) for k in keys)]
-    urls = urls[:max_images]
+    all_urls = [next(img[k] for k in keys if img.get(k)) for img in images if any(img.get(k) for k in keys)]
+    offset = max(0, int(offset))
+    urls = all_urls[offset:offset + max_images]
     if not urls:
+        if all_urls:
+            return [f"Ad {ad_id} has only {len(all_urls)} photo(s)."]
         return [f"No images found for ad {ad_id}."]
 
     img_headers = {"user-agent": "willhaben/613937 okhttp/5.4.0 Android/14"}
@@ -555,8 +558,13 @@ async def get_ad_images(ad_id: Union[str, int], max_images: int = 4,
     pictures = [img for img in fetched if img is not None]
 
     title = ad.get("description") or f"ad {ad_id}"
-    header = f'{len(pictures)} image(s) for "{title}" (ad {ad_id}):'
-    return [header, *pictures]
+    end = offset + len(urls)
+    head = f'Photos {offset + 1}-{end} of {len(all_urls)} for "{title}" (ad {ad_id})'
+    if len(pictures) < len(urls):
+        head += f", {len(urls) - len(pictures)} failed to load"
+    if end < len(all_urls):
+        head += f", more at offset={end}"
+    return [head + ":", *pictures]
 
 
 SELLER_TRUST_URL = "https://publicapi.willhaben.at/userprofile/trust-signals"

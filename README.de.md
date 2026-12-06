@@ -340,9 +340,10 @@ Nur hier sagt willhaben auch, wie ein Artikel übergeben wird: `handover`
 („Selbstabholung“, „Versand“) mit `ships` / `pickup_only` daneben. PayLivery in
 der Suche ist eine Zahlungsart und sagt nichts über den Versand.
 
-**`get_ad_images(ad_id, max_images=4, detail="low")`**
+**`get_ad_images(ad_id, max_images=4, offset=0, detail="low")`**
 
-Lädt die Fotos einer Anzeige auf dem Server herunter (höchstens 10) und gibt
+Lädt die Fotos einer Anzeige auf dem Server herunter (höchstens 10 pro Aufruf, `offset`
+blättert durch den Rest) und gibt
 sie als echte Bilder zurück, damit ein Client mit Bildverständnis die Fotos
 sieht statt nur URLs. `detail="low"` (300×400, rund 160 Tokens pro Foto)
 reicht für Zustand und Vollständigkeit; `detail="high"` (900×1200, rund 1400

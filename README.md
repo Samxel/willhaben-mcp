@@ -320,9 +320,10 @@ This is also the only place willhaben states delivery: `handover`
 ("Selbstabholung", "Versand") with `ships` / `pickup_only` alongside it.
 PayLivery in the search is a payment method and says nothing about shipping.
 
-**`get_ad_images(ad_id, max_images=4, detail="low")`**
+**`get_ad_images(ad_id, max_images=4, offset=0, detail="low")`**
 
-Download an ad's photos server-side (at most 10) and return them as real image
+Download an ad's photos server-side (at most 10 per call, `offset` pages
+through the rest) and return them as real image
 content, so a vision-capable client sees the pictures instead of just URLs.
 `detail="low"` (300×400, about 160 tokens per photo) is enough for condition
 and completeness; `detail="high"` (900×1200, about 1400 tokens) reads small

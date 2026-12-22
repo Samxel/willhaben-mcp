@@ -176,9 +176,14 @@ gefunden oder 250 Anzeigen durchgesehen sind:
 - `require` behält Treffer, in denen jeder Begriff vorkommt, wobei eine Zahl
   mit Einheit in jeder Schreibweise erkannt wird: `["128gb"]`, `["128 GB"]`
   und `["128 gb"]` sind ein und derselbe Filter und finden jeweils alle drei
-  Schreibweisen. Beim Marktplatz werden Titel und Beschreibung geprüft;
-  Auto- und Immobilientreffer haben keine Beschreibung, dort zählt der Titel.
+  Schreibweisen. Bei Marktplatz und Immobilien werden Titel und Beschreibung
+  geprüft; Autotreffer haben keine Beschreibung, dort zählt der Titel.
 - `hide_reserved` verwirft reservierte und verkaufte Anzeigen.
+
+`price_stats=True` ergänzt, was die Treffer kosten: `median`, die mittlere
+Hälfte (`p25` bis `p75`), `min` und `max` der geforderten Preise unter den
+neuesten 300 Anzeigen, soweit sie durch die Filter kommen. Das beantwortet „Was
+ist das gebraucht wert?“, ohne 50 Treffer zu lesen.
 
 <details>
 <summary><h3>Marktplatz</h3></summary>
@@ -192,9 +197,11 @@ Filter:
 - `category` (ID oder Name; ein Name wird in jeder Wortreihenfolge erkannt,
   und gibt es den Namen nicht, kommen die ähnlichsten Kategorien als Vorschlag)
 - `condition` (neu, gebraucht, generalüberholt, …)
-- `clothing_size` und `shoe_size`
+- `clothing_size` und `shoe_size` (`"38"`, `"M"`), in einer Modekategorie
 - `color`, `pattern`
-- `brand`
+- `brand` (Name oder ID)
+- `filters`: alles, was die Kategorie sonst noch bietet, siehe
+  `get_category_filters`
 - Region, Verkäufertyp, Preisspanne, PayLivery (eine Zahlungsart, kein
   Versand), letzte 48 Stunden
 - `title_only` (jedes Wort aus `keyword` muss im **Titel** stehen, nicht nur
@@ -212,13 +219,13 @@ Filter:
   Besser eine Untergrenze mit `price_from` bei rund 15–20 % des echten
   Produktpreises setzen (`get_model_price_range` von Geizhals liefert diese
   Zahl)
-- `handover` (`"versand"` / `"abholung"`). Der Versand steht gar nicht in der
-  Suchantwort von willhaben, das kostet also eine Detailanfrage pro
-  verbleibendem Kandidaten, höchstens 40, ausgewiesen als `detail_lookups`
+- `handover` (`"versand"` / `"abholung"`): nur Anzeigen, deren Verkäufer das
+  anbietet
 - Sortierung und Blättern
 
 Gibt eine gekürzte Trefferliste zurück, jeweils mit einem numerischen
-`price_amount`. Ein `status` („reserved“ / „sold“), der aus dem Titel gelesen
+`price_amount`, dazu `condition` und `ships`, wo der Verkäufer sie angegeben
+hat, und `old_price` bei reduzierten Anzeigen. Ein `status` („reserved“ / „sold“), der aus dem Titel gelesen
 wird, steht nur bei Anzeigen, die nicht aktiv sind, weil willhaben selbst eine
 Anzeige immer als aktiv meldet. `rows` ist standardmäßig 4.
 
@@ -237,11 +244,19 @@ Der ganze Baum (rund 3500 Kategorien) liegt dem Server in
 **`search_brands(category, term, limit=40)`**
 
 Marken hängen von der Kategorie ab, und es gibt über 1000 pro Kategorie,
-deshalb funktioniert das wie eine Autovervollständigung. Gib eine Kategorie und
-einen Suchbegriff an, um passende Marken-IDs zu bekommen, und reiche eine ID an
-`search_willhaben(brand=...)` weiter.
+deshalb funktioniert das wie eine Autovervollständigung.
+`search_willhaben(brand="Nike")` schlägt einen Namen selbst nach; hiermit siehst
+du, welche Marken es gibt.
 
-Hinweis: Zustand, Größen, Farbe, Muster und Marke hängen von der Kategorie ab.
+**`get_category_filters(category)`**
+
+Die eigenen Filter einer Kategorie mit der Zahl der Anzeigen je Wert, etwa
+`Speicherkapazität` bei Handys, `Display` bei Notebooks oder `Rahmengröße` bei
+Fahrrädern. Die Werte gehen an `search_willhaben(filters=["128 GB"])`, bei
+Mehrdeutigkeit mit dem Namen des Filters davor (`"Rahmengröße: 52 cm"`). Werte
+desselben Filters sind Alternativen, verschiedene Filter müssen alle zutreffen.
+
+Hinweis: Zustand, Größen, Farbe, Muster, Marke und `filters` hängen von der Kategorie ab.
 In einer breiten Kategorie können sie null Treffer liefern, wähle also vorher
 eine passende Unterkategorie.
 
@@ -261,7 +276,7 @@ Durchsucht Gebrauchtwagen. Alle Filter sind optional.
   `power_from/to` (**kW**)
 - `warranty`, `condition_report` (Pickerl §57a), Region, letzte 48 Stunden,
   Sortierung, Blättern
-- `exclude`, `require` und `hide_reserved` von oben, z. B.
+- `exclude`, `require`, `hide_reserved` und `price_stats` von oben, z. B.
   `exclude=["motorschaden", "export", "bastler"]`
 
 Aufzählungsfilter nehmen die Bezeichnung oder ID von willhaben, und ein
@@ -307,7 +322,7 @@ und die Art der Immobilie); alles andere ist optional.
   Treffer geprüft. Eine Wiener Postleitzahl grenzt die Suche zusätzlich schon
   bei willhaben auf ihren Bezirk ein; eine außerhalb Wiens kombinierst du am
   besten mit `area` oder `district`
-- Region und Bezirk, `exclude`, `require` und `hide_reserved` von oben (z. B.
+- Region und Bezirk, `exclude`, `require`, `hide_reserved` und `price_stats` von oben (z. B.
   `exclude=["befristet"]`), letzte 48 Stunden, Sortierung, Blättern
 
 Filter, die zum gewählten Typ nicht passen, ignoriert willhaben; ein
@@ -336,7 +351,7 @@ auch bis zu 10 `ids`, um mehrere in einem Aufruf zu vergleichen; sie kommen als
 `{count, ads, failed}` zurück, und eine Anzeige, die nicht mehr existiert,
 landet in `failed`, statt den Rest scheitern zu lassen.
 
-Nur hier sagt willhaben auch, wie ein Artikel übergeben wird: `handover`
+Marktplatz-Anzeigen sagen auch, wie ein Artikel übergeben wird: `handover`
 („Selbstabholung“, „Versand“) mit `ships` / `pickup_only` daneben. PayLivery in
 der Suche ist eine Zahlungsart und sagt nichts über den Versand.
 
@@ -350,12 +365,13 @@ reicht für Zustand und Vollständigkeit; `detail="high"` (900×1200, rund 1400
 Tokens) liest Kleingedrucktes wie ein Etikett, eine Seriennummer oder einen
 Bildschirm.
 
-**`get_ad_seller(ad_id)`**
+**`get_ad_seller(ad_id, ads=0)`**
 
 Wer verkauft: Name, privat oder Händler, Bewertung und Antwortzeit (bei
 privaten Verkäufern), Mitglied seit bzw. angelegt am und Standort. Hilft
 einzuschätzen, ob ein Angebot vertrauenswürdig ist, wenn die Anzeige selbst das
-nicht beantwortet.
+nicht beantwortet. `ads=5` listet dazu bis zu fünf (höchstens 20) weitere
+Anzeigen des Verkäufers mit Titel, Preis und Link.
 
 </details>
 

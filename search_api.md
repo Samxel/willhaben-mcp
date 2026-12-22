@@ -99,9 +99,10 @@ yields the full tree; the crawled result ships as `category-tree.json`.
 
 Condition, sizes, colour, pattern and **brand** are all carried by the single
 multi-valued `treeAttributes` parameter. Combine them freely, e.g.
-`?ATTRIBUTE_TREE=3439&treeAttributes=23&treeAttributes=3227` (used + size 44).
-They are category-specific: an id that is invalid for the chosen category simply
-yields zero hits.
+`?ATTRIBUTE_TREE=2722&treeAttributes=23&treeAttributes=7217` (used + 128 GB).
+Values of one filter are ORed, different filters ANDed. They are
+category-specific: an id of another category yields zero hits, an id that does
+not exist at all is ignored without an error.
 
 **Condition**
 
@@ -114,13 +115,11 @@ yields zero hits.
 | 24 | Defekt |
 | 2539 | Ausstellungsstück |
 
-**Clothing size** uses two systems depending on the garment:
-- numeric/combined: `5014962` (bis 34), `5014963` (36) up to `3227` (46 / S),
-  `3228` (48 / M) up to `3233` (ab 58)
-- letters: `4313` (XS), `4314` (S), `4315` (M), `4316` (L), `4317` (XL)
+**Handover**: `2536` Selbstabholung, `2537` Versand.
 
-**Shoe size**: `4319` (bis 15), `5014897` to `5014916` (16 to 35), `4330` to
-`4338` (36 to 44), `4339` to `4341` (45 to 47), `4342` (ab 48).
+**Sizes** have different ids in every fashion category: "38" is `3220` in
+Damenmode, `5014964` in Herrenmode. They are read from the category's
+[own filters](#category-filters), like everything else that differs.
 
 **Colour**: `3200` Mehrfarbig, `3201` Schwarz, `3202` Braun, `3203` Blau,
 `3204` Türkis, `3205` Grün, `3206` Gelb, `3207` Orange, `3208` Rot, `3209` Rosa,
@@ -133,6 +132,18 @@ Nadelstreifen, `5010057` Kariert, `5010063` Fischgrät, `5010061` Camouflage,
 `5010060` Paisley, `5010055` Motivprint, `5010056` Animalprint, `5010065` Andere.
 
 The full id maps live in `willhaben/marktplatz.py`.
+
+### Category filters
+
+```
+GET https://ad-search.willhaben.at/restapi/v2/search/atz/5/301
+    ?isNavigation=true&ATTRIBUTE_TREE=<categoryId>&rows=1
+```
+
+`navigatorGroups[].navigatorList[]` lists the category's filters (`label`), each
+with `groupedPossibleValues[].possibleValues[]`: `label`, `hits` and, under
+`urlParamRepresentationForValue`, the `treeAttributes` value to send. The search
+path above leaves these navigators out.
 
 ### Brands (attribute-options)
 
@@ -170,8 +181,11 @@ Detail API to get the full text.
   `PRICE/SQUARE_METER` alongside it.
 - An inverted price range (`PRICE_FROM` above `PRICE_TO`) makes willhaben drop
   the filter entirely and answer with everything, without an error.
-- Neither shipping nor `Übergabe` is in the search response; it only exists in
-  the detail's `KEY_VALUE_PAIRS_LIST`.
+- What the seller picked for the tree attributes comes with each marketplace hit
+  as `categorytreeattributeids`, pairs of filter and value: `[2535;2537, 21;23]`
+  is Übergabe: Versand and Zustand: Gebraucht. About one hit in seven has none,
+  and then its detail states none either.
+- A reduced ad carries `OLD_PRICE` next to its price.
 
 # Auto & Motor API (cars)
 
@@ -220,7 +234,8 @@ Car ads carry extra attributes: `CAR_MODEL/MAKE`, `CAR_MODEL/MODEL`,
 `CAR_MODEL/MODEL_SPECIFICATION`, `YEAR_MODEL`, `MILEAGE`, `ENGINE/FUEL_RESOLVED`,
 `TRANSMISSION_RESOLVED`, `ENGINE/EFFECT` (**kW**, the same unit as the
 `ENGINEEFFECT_FROM`/`_TO` filters — a "150 PS" ad has `ENGINE/EFFECT: 110`),
-`CONDITION_RESOLVED`, `NO_OF_OWNERS`.
+`CONDITION_RESOLVED`, `NO_OF_OWNERS`. Make and model come as names, not as the
+ids their filters take.
 
 # Immobilien API (real estate)
 
@@ -355,4 +370,5 @@ The seller behind an ad comes from `tmsData`: `seller_id` and
 
 The token-gated ones use the same `x-wh-application-token` as the detail API. A
 seller's other ads are behind the `furtherAds` context link in the ad's
-`SELLER_DETAILS_*` widget.
+`SELLER_DETAILS_*` widget, a search whose path differs by vertical and by private
+or dealer; `rows` and `sort` can be added to it.

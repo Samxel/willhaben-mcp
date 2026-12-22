@@ -171,9 +171,14 @@ scanned:
 - `require` keeps hits where every term appears, with a number and its unit
   matched however it is spelled: `["128gb"]`, `["128 GB"]` and `["128 gb"]` are
   one filter and each finds all three spellings. Marketplace hits are checked
-  in title and description; car and property hits carry no description, so
+  in title and description, property hits too; car hits carry no description, so
   there it is the title.
 - `hide_reserved` drops reserved and sold ads.
+
+`price_stats=True` adds what the matches go for: `median`, the middle half
+(`p25` to `p75`), `min` and `max` of the asking prices among the newest 300 ads
+that pass the filters. That answers "what is this worth used?" without reading
+50 hits.
 
 <details>
 <summary><h3>Marketplace</h3></summary>
@@ -186,9 +191,10 @@ Filters:
 - `category` (id or name; a name matches in any word order, and a miss
   suggests the closest categories)
 - `condition` (new, used, refurbished, ...)
-- `clothing_size` and `shoe_size`
+- `clothing_size` and `shoe_size` (`"38"`, `"M"`), in a fashion category
 - `color`, `pattern`
-- `brand`
+- `brand` (name or id)
+- `filters`: whatever else the category offers, see `get_category_filters`
 - region, seller type, price range, PayLivery (a payment method, not
   shipping), last 48h
 - `title_only` (every keyword word must be in the **title**, not just anywhere
@@ -203,12 +209,12 @@ Filters:
   they appear in real listings' titles (`"Akku 100%"`). Use a `price_from` floor
   at ~15–20% of the product's real price instead (Geizhals'
   `get_model_price_range` gives you that number)
-- `handover` (`"versand"` / `"abholung"`). Shipping is not in willhaben's
-  search response at all, so this costs one detail request per surviving
-  candidate, capped at 40 and reported as `detail_lookups`
+- `handover` (`"versand"` / `"abholung"`): only ads whose seller offers it
 - sorting and pagination
 
-Returns a trimmed list of hits, each with a numeric `price_amount`. A
+Returns a trimmed list of hits, each with a numeric `price_amount`, plus
+`condition` and `ships` where the seller stated them and `old_price` on reduced
+ads. A
 `status` ("reserved" / "sold") read out of the title appears only on ads that
 are not active, because willhaben itself always reports an ad as active.
 `rows` is 4 by default.
@@ -226,10 +232,18 @@ The full tree (~3500 categories) ships with the server in
 **`search_brands(category, term, limit=40)`**
 
 Brands are category-specific and there are 1000+ per category, so this is a
-type-ahead. Pass a category and a search term to get matching brand ids, then
-hand an id to `search_willhaben(brand=...)`.
+type-ahead. `search_willhaben(brand="Nike")` looks a name up by itself; use
+this one to see which brands there are.
 
-Note: condition, sizes, color, pattern and brand are category-dependent.
+**`get_category_filters(category)`**
+
+The category's own filters with the number of ads per value, such as
+`Speicherkapazität` for phones, `Display` for notebooks or `Rahmengröße` for
+bicycles. Hand the values to `search_willhaben(filters=["128 GB"])`, with the
+filter's name in front where a value is ambiguous (`"Rahmengröße: 52 cm"`).
+Values of one filter are alternatives, different filters all have to match.
+
+Note: condition, sizes, color, pattern, brand and filters are category-dependent.
 Applying them in a broad category can return zero hits, so drill into a
 specific subcategory first.
 
@@ -248,7 +262,7 @@ Search used cars (Gebrauchtwagen). All filters are optional.
 - ranges: `price_from/to`, `year_from/to`, `mileage_from/to`, `power_from/to`
   (**kW**)
 - `warranty`, `condition_report` (Pickerl §57a), region, last 48h, sorting, paging
-- `exclude`, `require` and `hide_reserved` from above, e.g.
+- `exclude`, `require`, `hide_reserved` and `price_stats` from above, e.g.
   `exclude=["motorschaden", "export", "bastler"]`
 
 Enumerated filters accept the willhaben label or id, and an inverted range is
@@ -288,7 +302,7 @@ property); everything else is optional.
 - `postcode`: exact postcodes such as `"1070"` or `"6020"`, checked on each
   hit. A Vienna postcode also narrows the search to its district at willhaben;
   pair one outside Vienna with `area` or `district`
-- region and district, `exclude`, `require` and `hide_reserved` from above
+- region and district, `exclude`, `require`, `hide_reserved` and `price_stats` from above
   (e.g. `exclude=["befristet"]`), last 48h, sorting, paging
 
 Filters that don't apply to the chosen type are ignored by willhaben; an
@@ -316,7 +330,7 @@ Pass up to 10 `ids` instead of `ad_id` to compare several in one call; they
 come back as `{count, ads, failed}`, and an ad that is gone lands in `failed`
 instead of failing the rest.
 
-This is also the only place willhaben states delivery: `handover`
+Marketplace ads say how the item changes hands: `handover`
 ("Selbstabholung", "Versand") with `ships` / `pickup_only` alongside it.
 PayLivery in the search is a payment method and says nothing about shipping.
 
@@ -329,11 +343,12 @@ content, so a vision-capable client sees the pictures instead of just URLs.
 and completeness; `detail="high"` (900×1200, about 1400 tokens) reads small
 print such as a label, a serial number or a screen.
 
-**`get_ad_seller(ad_id)`**
+**`get_ad_seller(ad_id, ads=0)`**
 
 Who is selling: name, private vs dealer, rating and reply time (private
 sellers), the member-since / created date, and location. Useful for a trust or
-plausibility check the ad itself does not answer.
+plausibility check the ad itself does not answer. `ads=5` also lists up to five
+(at most 20) of the seller's other ads with title, price and link.
 
 </details>
 

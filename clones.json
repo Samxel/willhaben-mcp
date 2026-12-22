@@ -491,9 +491,13 @@
     "2026-12-20": {
       "count": 9,
       "uniques": 6
+    },
+    "2026-12-21": {
+      "count": 42,
+      "uniques": 5
     }
   },
-  "total_clones": 1823,
-  "total_uniques": 980,
-  "days_tracked": 123
+  "total_clones": 1865,
+  "total_uniques": 985,
+  "days_tracked": 124
 }

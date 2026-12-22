@@ -168,20 +168,6 @@ def _check_ranges(*bounds) -> None:
 # A keyword or exclude filter is applied here, not by willhaben, so pages are
 # pulled until enough matches are collected -- bounded, to stay polite.
 FILTER_MAX_SCAN = 250
-# Whether a seller ships is only in the ad detail, so a shipping filter costs
-# one detail request per candidate. Hard cap so a search can't turn into a crawl.
-MAX_DETAIL_LOOKUPS = 40
-
-Handover = Literal["versand", "abholung"]
-
-
-async def _handover(ad_id) -> Optional[list[str]]:
-    """The ad's handover options, or None if the detail could not be read."""
-    try:
-        detail = await api.fetch_detail(ad_id)
-    except (httpx.HTTPError, ToolError):
-        return None
-    return summaries.handover_options(summaries.detail_attributes(detail))
 
 
 def _rows(rows: int, offset: int = 0) -> int:
@@ -249,14 +235,14 @@ def _keeper(keyword: Optional[str], *, title_only: bool, require, exclude, hide_
 
 
 async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_page, keep,
-                post_filtered: bool, handover: Optional[str] = None) -> dict:
+                post_filtered: bool) -> dict:
     """Page through a willhaben search from ``offset`` until ``rows`` hits pass
     ``keep``. Without a filter one page of ``rows`` is all it takes; with one,
     full pages are pulled until enough pass or FILTER_MAX_SCAN ads were looked
     at. ``summarize_page`` turns a page of raw adverts into hits."""
     headers = api.search_headers()
     results: list = []
-    cursor, lookups, rows_found = offset, 0, None
+    cursor, rows_found = offset, None
     while True:
         params["rows"] = MAX_ROWS if post_filtered else rows
         params["offset"] = cursor
@@ -265,33 +251,16 @@ async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_pag
         rows_found = data.get("rowsFound")
         ads = data.get("advertSummaryList", {}).get("advertSummary", [])
         for summary in await summarize_page(ads):
-            # out of detail lookups: stop before this ad, so the next page
-            # starts with it rather than skipping it unchecked
-            if handover and lookups >= MAX_DETAIL_LOOKUPS and keep(summary):
-                break
             cursor += 1
             if not keep(summary):
                 continue
-            # the expensive check runs last, only on ads everything else kept
-            if handover:
-                lookups += 1
-                offered = await _handover(summary["id"])
-                if offered is None:
-                    continue
-                folded = matching.fold(" ".join(offered))
-                ships = "versand" in folded
-                # "abholung" asks for pickup to be on offer, not for it to be
-                # the only option -- most ads offer both.
-                if not (ships if handover == "versand" else "abhol" in folded):
-                    continue
-                summary.update({"handover": offered, "ships": ships, "pickup_only": not ships})
             results.append(summary)
             if len(results) >= rows:
                 break
         scanned = cursor - offset
         if not post_filtered or len(results) >= rows or not ads:
             break
-        if scanned >= FILTER_MAX_SCAN or lookups >= MAX_DETAIL_LOOKUPS:
+        if scanned >= FILTER_MAX_SCAN:
             break
         if rows_found is not None and cursor >= rows_found:
             break
@@ -299,8 +268,6 @@ async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_pag
     result = {**_pagination(rows_found, cursor, len(results)), "results": results}
     if post_filtered:
         result["scanned"] = cursor - offset
-    if handover:
-        result["detail_lookups"] = lookups
     return result
 
 
@@ -328,7 +295,7 @@ async def search_willhaben(
     exclude: Optional[list[str]] = None,
     require: Optional[list[str]] = None,
     hide_reserved: bool = False,
-    handover: Optional[Handover] = None,
+    handover: Optional[marktplatz.Handover] = None,
     last_48h: bool = False,
     rows: int = 4,
     offset: int = 0,
@@ -355,13 +322,13 @@ async def search_willhaben(
       spares "Prozessor"). If variants turn up, search again with them excluded
       rather than dropping rows yourself.
     - ``hide_reserved``: drop reserved and sold ads.
-    - ``handover`` ("versand" / "abholung"): costs one detail request per
-      candidate, at most 40 (``detail_lookups``). ``paylivery`` is a payment
-      method, not shipping.
 
     Don't exclude ordinary nouns like "case" or "akku", real listings use them
     too ("Akku 100%"). Keep accessories out with ``price_from`` at about 15-20%
     of the product's real price instead.
+
+    Hits carry ``condition`` and ``ships`` where the seller stated them, so
+    neither needs ``get_ad_detail``.
 
     Args:
         keyword: Search words.
@@ -376,6 +343,8 @@ async def search_willhaben(
             ["Rahmengröße: 52 cm"]. Values of one filter are alternatives.
         seller: "privat" or "haendler".
         price_from / price_to: Price bounds in EUR.
+        handover: "versand" or "abholung": what the seller has to offer.
+            ``paylivery`` is a payment method, not shipping.
         last_48h: Only ads from the last two days.
     """
     if not keyword and category is None:
@@ -384,7 +353,6 @@ async def search_willhaben(
     rows = _rows(rows, offset)
     keep, post_filtered = _keeper(keyword, title_only=title_only, require=require, exclude=exclude,
                                   hide_reserved=hide_reserved)
-    post_filtered = post_filtered or bool(handover)
 
     params: dict = {
         "sfId": str(uuid.uuid4()),
@@ -413,6 +381,8 @@ async def search_willhaben(
                              (None, filters)):
             for value in values or []:
                 tree_attrs += marktplatz.resolve_filter(value, options, name)
+    if handover is not None:
+        tree_attrs.append(marktplatz.handover_id[handover])
     if color is not None:
         cols = color if isinstance(color, list) else [color]
         tree_attrs += [marktplatz.color_id[c] for c in cols]
@@ -450,7 +420,7 @@ async def search_willhaben(
         return [summaries.summarize_ad(ad) for ad in ads]
 
     return await _scan(api.BASE_URL, params, rows=rows, offset=offset, summarize_page=summarize_page,
-                       keep=keep, post_filtered=post_filtered, handover=handover)
+                       keep=keep, post_filtered=post_filtered)
 
 
 MAX_DETAILS = 10
@@ -477,8 +447,8 @@ async def get_ad_detail(ad_id: Optional[Union[str, int]] = None,
     To compare several, pass up to 10 ``ids`` instead; they come back as
     ``{count, ads, failed}``.
 
-    It is the only place that says how an item changes hands: ``handover``
-    ("Selbstabholung", "Versand") with ``ships`` and ``pickup_only``.
+    ``handover`` says how an item changes hands ("Selbstabholung", "Versand"),
+    with ``ships`` and ``pickup_only``.
 
     Args:
         ad_id: The ad id from a search.

@@ -1,8 +1,9 @@
 """Raw ads and ad details cut down to the fields the model needs."""
 
+import re
 from typing import Optional
 
-from . import matching
+from . import marktplatz, matching
 
 
 def ad_attributes(ad: dict) -> dict:
@@ -46,12 +47,33 @@ def _unless_active(status: str) -> Optional[str]:
     return None if status == "active" else status
 
 
+# "[2535;2537, 21;23]": pairs of a filter and the value the seller picked
+_TREE_ATTRIBUTE_RE = re.compile(r"\d+;(\d+)")
+
+
+def tree_attributes(attr: dict) -> set[str]:
+    """The treeAttributes ids of a search hit, the same ones the filters take."""
+    return set(_TREE_ATTRIBUTE_RE.findall(str(attr.get("categorytreeattributeids") or "")))
+
+
+def _ships(ids: set[str]) -> Optional[bool]:
+    if marktplatz.handover_id["versand"] in ids:
+        return True
+    return False if marktplatz.handover_id["abholung"] in ids else None
+
+
+def _old_price(attr: dict, amount: Optional[float]) -> Optional[float]:
+    old = to_float(attr.get("OLD_PRICE"))
+    return old if old and amount is not None and old > amount else None
+
+
 def summarize_ad(ad: dict) -> dict:
     """Reduce a full willhaben advert to the handful of fields that matter
     for an AI response instead of returning the whole raw object."""
     attr = ad_attributes(ad)
     title = attr.get("HEADING") or ad.get("description")
     amount = price_amount(attr)
+    ids = tree_attributes(attr)
     return {
         "id": ad.get("id"),
         "title": title,
@@ -60,8 +82,11 @@ def summarize_ad(ad: dict) -> dict:
         # the display string only says something the number does not when
         # there is no number ("auf Anfrage")
         "price": attr.get("PRICE_FOR_DISPLAY") if amount is None else None,
+        "old_price": _old_price(attr, amount),
         # nearly every hit is active, so only the exceptions say so
         "status": _unless_active(matching.ad_status(title, ad)[0]),
+        "condition": next((name for name, id in marktplatz.condition_id.items() if id in ids), None),
+        "ships": _ships(ids),
         "seller": "privat" if attr.get("ISPRIVATE") == "1" else "haendler",
         "seller_name": attr.get("ORGNAME") or attr.get("CONTACT/NAME"),
         "location": attr.get("LOCATION"),
@@ -85,8 +110,8 @@ def detail_attributes(detail: dict) -> dict:
 
 
 def handover_options(attributes: dict) -> list[str]:
-    """What the seller offers ("Selbstabholung", "Versand"). The only place
-    willhaben states delivery -- it is not in the search response at all."""
+    """What the seller offers ("Selbstabholung", "Versand"). Cars and property
+    state none."""
     return [h.strip() for h in str(attributes.get("Übergabe") or "").split(",") if h.strip()]
 
 
@@ -108,6 +133,7 @@ def summarize_ad_detail(detail: dict) -> dict:
     attributes = detail_attributes(detail)
     title = detail.get("description")
     handover = handover_options(attributes)
+    ships = any("versand" in h.lower() for h in handover) if handover else None
     amount = to_float(tms.get("exact_price"))
     return {
         "id": detail.get("adId"),
@@ -117,9 +143,9 @@ def summarize_ad_detail(detail: dict) -> dict:
         "price": title_price.get("formattedPrice") if amount is None else None,
         "status": matching.ad_status(title, detail)[0],
         "condition": attributes.get("Zustand"),
-        "handover": handover,
-        "ships": any("versand" in h.lower() for h in handover),
-        "pickup_only": bool(handover) and not any("versand" in h.lower() for h in handover),
+        "handover": handover or None,
+        "ships": ships,
+        "pickup_only": None if ships is None else not ships,
         "seller": "privat" if tms.get("is_private") == "true" else "haendler",
         "seller_name": tms.get("seller_name"),
         "paylivery": detail.get("payliveryEnabled") or None,
@@ -127,7 +153,7 @@ def summarize_ad_detail(detail: dict) -> dict:
         "postcode": tms.get("post_code"),
         "state": tms.get("region_level_2"),
         "category": [kv.get("categoryName") for kv in
-                     widget(widgets, "CATEGORIES").get("categoryPath", {}).get("categoryEntryList", [])],
+                     widget(widgets, "CATEGORIES").get("categoryPath", {}).get("categoryEntryList", [])] or None,
         # condition and handover are pulled out above already
         "attributes": {k: v for k, v in attributes.items() if k not in ("Zustand", "Übergabe")} or None,
         "published": tms.get("publish_date"),

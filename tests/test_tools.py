@@ -44,26 +44,23 @@ async def test_filters_page_on_until_enough_matches(wh, call):
     assert wh.sent(SEARCH)[0].url.params["ATTRIBUTE_TREE"] == "2722"
 
 
-async def test_handover_filter_reads_the_detail(wh, call):
-    wh.on("ad-search.willhaben.at", SEARCH, search([ad(1, "iPhone 13", price=300), ad(2, "iPhone 13", price=310)]))
-    wh.on("publicapi.willhaben.at", DETAIL + "1", detail(1, "iPhone 13", handover="Selbstabholung"))
-    wh.on("publicapi.willhaben.at", DETAIL + "2", detail(2, "iPhone 13", handover="Selbstabholung, Versand"))
-    result = await call("search_willhaben", keyword="iPhone 13", handover="versand", rows=1)
-    assert [r["id"] for r in result["results"]] == ["2"]
-    assert result["detail_lookups"] == 2
-    assert wh.sent("/atdetail/v1/1")[0].headers["x-wh-application-token"] == "test-token"
+async def test_handover_is_filtered_by_willhaben_and_read_from_the_hit(wh, call):
+    wh.on("ad-search.willhaben.at", SEARCH, search([
+        ad(1, "iPhone 13", price=300, categorytreeattributeids="[2718;2719, 2535;2536, 2535;2537, 21;2546]"),
+        ad(2, "iPhone 13", price=310, categorytreeattributeids="[21;24, 2535;2536]"),
+        ad(3, "iPhone 13", price=320)]))
+    result = await call("search_willhaben", keyword="iPhone 13", handover="versand", condition="gebraucht")
+    assert [(r.get("condition"), r.get("ships")) for r in result["results"]] == [
+        ("neuwertig", True), ("defekt", False), (None, None)]
+    assert wh.sent(SEARCH)[0].url.params.get_list("treeAttributes") == ["23", "2537"]
+    assert not wh.sent(DETAIL)
 
 
-async def test_out_of_detail_lookups_the_next_page_starts_at_the_unchecked_ad(wh, call, monkeypatch):
-    from willhaben import server as main
-    monkeypatch.setattr(main, "MAX_DETAIL_LOOKUPS", 2)
-    ads = [ad(i, "iPhone 13", price=300) for i in range(5)]
-    wh.on("ad-search.willhaben.at", SEARCH, paged(ads))
-    wh.on("publicapi.willhaben.at", DETAIL, detail(0, "iPhone 13", handover="Selbstabholung"))
-    result = await call("search_willhaben", keyword="iPhone 13", handover="versand", rows=1)
-    assert (result["results"], result["detail_lookups"]) == ([], 2)
-    # ads 0 and 1 were checked, ad 2 was not, so paging resumes there
-    assert result["next_offset"] == 2
+async def test_a_reduced_ad_carries_its_old_price(wh, call):
+    wh.on("ad-search.willhaben.at", SEARCH, search([
+        ad(1, "iPhone 13", price=300, OLD_PRICE="350.0"), ad(2, "iPhone 13", price=300, OLD_PRICE="250.0")]))
+    hits = (await call("search_willhaben", keyword="iPhone 13"))["results"]
+    assert [h.get("old_price") for h in hits] == [350.0, None]
 
 
 async def test_detail_recovers_a_truncated_description(wh, call):

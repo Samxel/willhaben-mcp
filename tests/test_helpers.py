@@ -64,8 +64,3 @@ def test_price_amount_falls_back_for_property_ads():
 def test_categories_resolve_by_id_or_exact_name():
     assert marktplatz.resolve_category(2722) == "2722"
     assert marktplatz.resolve_category("Smartphones / Handys") == "2722"
-
-
-def test_sizes_take_labels_or_ids():
-    assert marktplatz.resolve_sizes(["38", "46 / S"], marktplatz.clothing_size_id, "clothing size") == ["5014964", "3227"]
-    assert marktplatz.resolve_sizes("4332", marktplatz.shoe_size_id, "shoe size") == ["4332"]

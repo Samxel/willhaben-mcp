@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
     ("search_willhaben", {}, "Provide 'keyword'"),
     ("search_willhaben", {"keyword": "x", "rows": 0}, "rows must be at least 1"),
     ("search_willhaben", {"keyword": "x", "category": "Gibtsnicht"}, "Unknown category"),
-    ("search_willhaben", {"keyword": "x", "clothing_size": "XXXL"}, "Unknown clothing size"),
+    ("search_willhaben", {"keyword": "x", "clothing_size": "XXXL"}, "pass 'category' too"),
     ("search_autos", {"price_from": 5000, "price_to": 100}, "price_from .* is above price_to"),
     ("search_autos", {"make": "Gibtsnicht"}, "Unknown make"),
     ("search_autos", {"model": "Golf"}, "also pass 'make'"),

@@ -29,7 +29,8 @@ Motor) and real estate (Immobilien). Prices are in EUR.
 
 Which tool to use:
 - something to buy: search_willhaben. Scope it with a category from \
-list_categories; brands come from search_brands.
+list_categories; brands come from search_brands, a category's own filters \
+(storage, screen or frame size) from get_category_filters.
 - a car: search_autos, with makes from list_car_makes and models from \
 list_car_models.
 - a flat, house or plot: search_immobilien, with types from \
@@ -247,22 +248,13 @@ def _keeper(keyword: Optional[str], *, title_only: bool, require, exclude, hide_
     return keep, bool(wanted or excluded or required or hide_reserved)
 
 
-def _headers() -> dict:
-    return {
-        "x-wh-client": api.WH_CLIENT,
-        "x-wh-visitor-id": str(uuid.uuid4()),
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-
-
 async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_page, keep,
                 post_filtered: bool, handover: Optional[str] = None) -> dict:
     """Page through a willhaben search from ``offset`` until ``rows`` hits pass
     ``keep``. Without a filter one page of ``rows`` is all it takes; with one,
     full pages are pulled until enough pass or FILTER_MAX_SCAN ads were looked
     at. ``summarize_page`` turns a page of raw adverts into hits."""
-    headers = _headers()
+    headers = api.search_headers()
     results: list = []
     cursor, lookups, rows_found = offset, 0, None
     while True:
@@ -324,6 +316,7 @@ async def search_willhaben(
     color: Optional[Many[marktplatz.Color]] = None,
     pattern: Optional[Many[marktplatz.Pattern]] = None,
     brand: Optional[Many[Union[int, str]]] = None,
+    filters: Optional[Many[str]] = None,
     sort_by: api.SortBy = "actuality",
     area: Optional[Many[api.Bundesland]] = None,
     district: Optional[Many[Union[int, str]]] = None,
@@ -375,10 +368,12 @@ async def search_willhaben(
         category: Category id or name; includes its subcategories.
         condition: "neu", "neuwertig", "generalueberholt", "gebraucht",
             "defekt" or "ausstellungsstueck".
-        clothing_size / shoe_size: e.g. "38", "46 / S" or "42"; clothing and
-            shoe categories only.
+        clothing_size / shoe_size: e.g. "38", "M" or "42"; only with a
+            fashion ``category`` such as "Damenmode".
         color / pattern: willhaben's colours and patterns, mostly fashion.
-        brand: Brand id(s) from ``search_brands``.
+        brand: Brand name, with a ``category``, or id from ``search_brands``.
+        filters: Values from ``get_category_filters``, e.g. ["128 GB"] or
+            ["Rahmengröße: 52 cm"]. Values of one filter are alternatives.
         seller: "privat" or "haendler".
         price_from / price_to: Price bounds in EUR.
         last_48h: Only ads from the last two days.
@@ -405,13 +400,19 @@ async def search_willhaben(
     if category is not None:
         params["ATTRIBUTE_TREE"] = marktplatz.resolve_category(category)
 
-    # condition + sizes all share the multi-valued treeAttributes parameter
+    # condition, sizes and the rest all share the multi-valued treeAttributes parameter
     tree_attrs: list[str] = []
     if condition is not None:
         conds = condition if isinstance(condition, list) else [condition]
         tree_attrs += [marktplatz.condition_id[c] for c in conds]
-    tree_attrs += marktplatz.resolve_sizes(clothing_size, marktplatz.clothing_size_id, "clothing size")
-    tree_attrs += marktplatz.resolve_sizes(shoe_size, marktplatz.shoe_size_id, "shoe size")
+    if clothing_size or shoe_size or filters:
+        if category is None:
+            raise ToolError("Sizes and filters depend on the category; pass 'category' too.")
+        options = await api.category_filters(params["ATTRIBUTE_TREE"])
+        for name, values in ((marktplatz.CLOTHING_SIZE, clothing_size), (marktplatz.SHOE_SIZE, shoe_size),
+                             (None, filters)):
+            for value in values or []:
+                tree_attrs += marktplatz.resolve_filter(value, options, name)
     if color is not None:
         cols = color if isinstance(color, list) else [color]
         tree_attrs += [marktplatz.color_id[c] for c in cols]
@@ -420,7 +421,7 @@ async def search_willhaben(
         tree_attrs += [marktplatz.pattern_id[p] for p in pats]
     if brand is not None:
         brands = brand if isinstance(brand, list) else [brand]
-        tree_attrs += [str(b).strip() for b in brands]
+        tree_attrs += [await _resolve_brand(b, params.get("ATTRIBUTE_TREE")) for b in brands]
     if tree_attrs:
         params["treeAttributes"] = tree_attrs
 
@@ -661,6 +662,54 @@ async def list_categories(
     return {"count": len(ids), "returned": len(results), "categories": results}
 
 
+async def _brands(category_id: str, term: str) -> Optional[list[dict]]:
+    """The brands of a category matching ``term``, or None if it has no brand
+    filter."""
+    params = {
+        "categoryId": category_id,
+        "attributeXmlCode": "BRAND",
+        "navigatorId": "Marke",
+        "term": term or "",
+    }
+    try:
+        response = await api.client.get(api.ATTRIBUTE_OPTIONS_URL, params=params, headers=api.search_headers())
+        response.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 500:
+            return None
+        raise
+    brands, seen = [], set()
+    for group in response.json().get("optionGroups", []):
+        for opt in group.get("options", []):
+            val = opt.get("value")
+            if val is None or val in seen:
+                continue
+            label = api.TAG_RE.sub("", opt.get("label", "")).strip()  # strip <b> highlight
+            if label == "Andere Marken":
+                continue
+            seen.add(val)
+            brands.append({"id": val, "label": label})
+    return brands
+
+
+async def _resolve_brand(brand: Union[int, str], category_id: Optional[str]) -> str:
+    """A brand given as id or name to its treeAttributes id."""
+    name = str(brand).strip()
+    if name.isdigit():
+        return name
+    if category_id is None:
+        raise ToolError("To filter by brand name, also pass 'category' (or use a brand id).")
+    brands = await _brands(category_id, name)
+    if brands is None:
+        raise ToolError("This category has no brand filter. Try a more specific subcategory, "
+                        "or put the brand in 'keyword'.")
+    exact = [b for b in brands if matching.norm(b["label"]) == matching.norm(name)]
+    if len(exact or brands) != 1:
+        close = ", ".join(f"{b['label']} ({b['id']})" for b in brands[:10])
+        raise ToolError(f"Unknown brand '{name}' in this category. {'Closest: ' + close if close else 'Use search_brands'}.")
+    return str((exact or brands)[0]["id"])
+
+
 @_tool
 @api.tool_errors("brand")
 async def search_brands(
@@ -679,38 +728,30 @@ async def search_brands(
         limit: At most 100. Default 40.
     """
     limit = _limit(limit)
-    catid = marktplatz.resolve_category(category)
-    params = {
-        "categoryId": catid,
-        "attributeXmlCode": "BRAND",
-        "navigatorId": "Marke",
-        "term": term or "",
-    }
-    headers = {
-        "x-wh-client": api.WH_CLIENT,
-        "x-wh-visitor-id": str(uuid.uuid4()),
-        "Accept": "application/json",
-    }
-    try:
-        response = await api.client.get(api.ATTRIBUTE_OPTIONS_URL, params=params, headers=headers)
-        response.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code == 500:
-            return {"count": 0, "brands": [], "note": "This category has no brand filter. Try a more specific subcategory."}
-        raise
-    data = response.json()
-    brands, seen = [], set()
-    for group in data.get("optionGroups", []):
-        for opt in group.get("options", []):
-            val = opt.get("value")
-            if val is None or val in seen:
-                continue
-            label = api.TAG_RE.sub("", opt.get("label", "")).strip()  # strip <b> highlight
-            if label == "Andere Marken":
-                continue
-            seen.add(val)
-            brands.append({"id": val, "label": label})
+    brands = await _brands(marktplatz.resolve_category(category), term)
+    if brands is None:
+        return {"count": 0, "brands": [], "note": "This category has no brand filter. Try a more specific subcategory."}
     return {"count": len(brands), "returned": min(len(brands), limit), "brands": brands[:limit]}
+
+
+@_tool
+@api.tool_errors("filter")
+async def get_category_filters(category: Union[int, str]) -> dict:
+    """A category's own filters for the ``filters`` of ``search_willhaben``,
+    each value with its number of ads. Only specific categories have any, such
+    as storage for phones or frame size for bicycles.
+
+    Args:
+        category: Category id or name.
+    """
+    catid = marktplatz.resolve_category(category)
+    options = marktplatz.spec_filters(await api.category_filters(catid))
+    result: dict = {"category": marktplatz.CATEGORY_PATH[int(catid)],
+                    "filters": {name: {label: hits for label, (_, hits) in values.items()}
+                                for name, values in options.items()}}
+    if not options:
+        result["note"] = "No filters of its own. Try a subcategory, or put the spec in 'require'."
+    return result
 
 
 @_tool

@@ -7,6 +7,7 @@ below were harvested from the app's own filter responses."""
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Literal, Optional, Union
 
@@ -27,22 +28,10 @@ condition_id = {
     "ausstellungsstueck": "2539",
 }
 
-# Clothing size -> treeAttributes id. Keys are willhaben's own labels.
-# willhaben uses two clothing size systems depending on the item type; both are
-# accepted here. Pass the one that matches the garment (numeric for most
-# women's/men's wear, letters for tops/knitwear etc.):
-#   * numeric / combined: "36", "38", ... "46 / S", "48 / M", ... "ab 58"
-#   * pure letters:        "XS", "S", "M", "L", "XL"
-clothing_size_id = {
-    # numeric / combined system
-    "bis 34": "5014962", "36": "5014963", "38": "5014964", "40": "5014965",
-    "42": "5014966", "44": "3226", "46 / S": "3227", "48 / M": "3228",
-    "50 / L": "3229", "52 / L": "3230", "54 / XL": "3231", "56 / XL": "3232",
-    "ab 58": "3233",
-    # pure letter system
-    "bis XS": "4313", "XS": "4313", "S": "4314", "M": "4315", "L": "4316",
-    "XL": "4317", "ab XL": "4317",
-}
+# Handover -> treeAttributes id.
+Handover = Literal["versand", "abholung"]
+handover_id = {"abholung": "2536", "versand": "2537"}
+
 # Colour -> treeAttributes id.
 color_id = {
     "mehrfarbig": "3200", "schwarz": "3201", "braun": "3202", "blau": "3203",
@@ -70,17 +59,9 @@ Pattern = Literal[
     "motivprint", "animalprint", "andere muster",
 ]
 
-# Shoe size -> treeAttributes id.
-shoe_size_id = {
-    "bis 15": "4319", "16": "5014897", "17": "5014898", "18": "5014899",
-    "19": "5014900", "20": "5014901", "21": "5014902", "22": "5014903",
-    "23": "5014904", "24": "5014905", "25": "5014906", "26": "5014907",
-    "27": "5014908", "28": "5014909", "29": "5014910", "30": "5014911",
-    "31": "5014912", "32": "5014913", "33": "5014914", "34": "5014915",
-    "35": "5014916", "36": "4330", "37": "4331", "38": "4332", "39": "4333",
-    "40": "4334", "41": "4335", "42": "4336", "43": "4337", "44": "4338",
-    "45": "4339", "46": "4340", "47": "4341", "ab 48": "4342",
-}
+# willhaben's names for the filters that have a parameter of their own
+CLOTHING_SIZE, SHOE_SIZE = "Größe", "Schuhgröße"
+_OWN_PARAMETER = {"Marke", "Zustand", "Übergabe", "Farbe", "Muster"}
 
 
 def _load_categories() -> list[dict]:
@@ -163,23 +144,40 @@ def _closest_categories(name: str, limit: int = 5) -> str:
     return "Closest: " + ", ".join(best) + ". Pass one of these ids."
 
 
-def resolve_sizes(values, mapping: dict, kind: str) -> list[str]:
-    """Map one or more size labels/ids to treeAttributes ids."""
-    if values is None:
-        return []
-    if not isinstance(values, list):
-        values = [values]
-    ids_by_norm = {matching.norm(k): v for k, v in mapping.items()}
-    valid_ids = set(mapping.values())
-    out = []
-    for v in values:
-        s = str(v).strip()
-        if s in valid_ids:                     # already a treeAttributes id
-            out.append(s)
-        elif matching.norm(s) in ids_by_norm:          # a label like "42" / "46 / S"
-            out.append(ids_by_norm[matching.norm(s)])
-        else:
-            raise ToolError(
-                f"Unknown {kind} '{v}'. Valid values: {', '.join(mapping)}"
-            )
-    return out
+def spec_filters(filters: dict) -> dict:
+    """The category's filters that no search parameter covers."""
+    return {name: values for name, values in filters.items() if name not in _OWN_PARAMETER}
+
+
+def _parts(label: str) -> set[str]:
+    # "38 / S" is found by "38" and by "S", "bis 36" by "36"
+    return {matching.norm(re.sub(r"^\s*(?:bis|ab)\s", "", part)) for part in label.split("/")}
+
+
+def _matching_ids(values: dict, wanted: str) -> list[str]:
+    q = matching.norm(wanted)
+    exact = [id for label, (id, _) in values.items() if matching.norm(label) == q]
+    return exact or [id for label, (id, _) in values.items() if q in _parts(label)]
+
+
+def resolve_filter(value: str, filters: dict, name: Optional[str] = None) -> list[str]:
+    """The treeAttributes ids of a filter value as willhaben labels it, within
+    the filter ``name`` or one written in front of it ("Display: ab 18 Zoll").
+    A size letter can cover several values, hence a list."""
+    if name is None and ":" in value:
+        name, value = (part.strip() for part in value.split(":", 1))
+    options = spec_filters(filters)
+    if name is not None:
+        options = {n: v for n, v in options.items() if matching.norm(n) == matching.norm(name)}
+        if not options:
+            has = ", ".join(spec_filters(filters)) or "none, try a more specific subcategory"
+            raise ToolError(f"This category has no filter '{name}'. It has: {has}.")
+    found = {n: ids for n, v in options.items() if (ids := _matching_ids(v, value))}
+    if len(found) > 1:
+        raise ToolError(f"'{value}' is a value of several filters: {', '.join(found)}. "
+                        f"Name the one you mean, e.g. \"{next(iter(found))}: {value}\".")
+    if not found:
+        has = "; ".join(f"{n}: {', '.join(v)}" for n, v in options.items())
+        raise ToolError(f"No filter value '{value}' in this category. "
+                        f"{has or 'It has no such filters, try a more specific subcategory'}.")
+    return next(iter(found.values()))

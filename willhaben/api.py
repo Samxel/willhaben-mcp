@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Literal, Optional, Union
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://ad-search.willhaben.at/restapi/v2/search/atz/seo/kaufen-und-verkaufen/marktplatz"
 DETAIL_URL = "https://publicapi.willhaben.at/atdetail/v1"
 ATTRIBUTE_OPTIONS_URL = "https://app-aggregator.willhaben.at/api/v1/search/attribute-options"
+NAVIGATION_URL = "https://ad-search.willhaben.at/restapi/v2/search/atz/5/301"
 APPLICATION_DATA_URL = "https://app-aggregator.willhaben.at/api/v1/application-data"
 
 WH_CLIENT = "api@tailored-apps.com;willhabenapp;android;8.57.0;responsive_app"
@@ -97,6 +99,39 @@ async def get(url: str, *, params: Optional[dict] = None, headers: Optional[dict
         logger.warning("Request to '%s' failed (attempt %d/%d), retrying in %.1fs",
                        url, attempt + 1, MAX_RETRIES + 1, delay)
         await asyncio.sleep(delay)
+
+
+def search_headers() -> dict:
+    return {
+        "x-wh-client": WH_CLIENT,
+        "x-wh-visitor-id": str(uuid.uuid4()),
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+
+
+FILTERS_CACHE_SECONDS = 600
+_filters_cache: dict[str, tuple[float, dict]] = {}
+
+
+async def category_filters(category_id: str) -> dict[str, dict[str, tuple[str, int]]]:
+    """A category's treeAttributes filters as ``{filter: {value: (id, ad
+    count)}}``, from a fresh cache if any. Which filters there are, and even
+    the id of a size "38", differs from category to category."""
+    now = time.monotonic()
+    for key in [k for k, (at, _) in _filters_cache.items() if now - at >= FILTERS_CACHE_SECONDS]:
+        del _filters_cache[key]
+    if category_id not in _filters_cache:
+        params = {"isNavigation": "true", "ATTRIBUTE_TREE": category_id, "rows": 1, "sfId": str(uuid.uuid4())}
+        data = (await get(NAVIGATION_URL, params=params, headers=search_headers())).json()
+        found: dict = {}
+        for navigator in (n for g in data.get("navigatorGroups") or [] for n in g.get("navigatorList") or []):
+            for value in (v for g in navigator.get("groupedPossibleValues") or [] for v in g.get("possibleValues") or []):
+                for param in value.get("urlParamRepresentationForValue") or []:
+                    if param.get("urlParameterName") == "treeAttributes":
+                        found.setdefault(navigator["label"], {})[value["label"]] = (param["value"], value.get("hits"))
+        _filters_cache[category_id] = (now, found)
+    return _filters_cache[category_id][1]
 
 
 # --- application token (for the detail API) --------------------------------

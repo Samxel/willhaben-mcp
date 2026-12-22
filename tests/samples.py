@@ -68,3 +68,13 @@ def detail(ad_id, title, *, description="Funktioniert einwandfrei.", price=150, 
                 {"categoryName": "Smartphones / Telefonie"}, {"categoryName": "Smartphones / Handys"}]}},
         ],
     }
+
+
+def navigation(**filters):
+    """A category's filter listing from ``{filter: {value: (id, hits)}}``."""
+    return {"rowsFound": 100, "navigatorGroups": [{"navigatorList": [
+        {"id": name, "label": name, "groupedPossibleValues": [{"possibleValues": [
+            {"label": label, "hits": hits,
+             "urlParamRepresentationForValue": [{"urlParameterName": "treeAttributes", "value": id}]}
+            for label, (id, hits) in values.items()]}]}
+        for name, values in filters.items()]}]}

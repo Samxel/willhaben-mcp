@@ -52,6 +52,7 @@ def wh(monkeypatch):
     fake = FakeWillhaben()
     monkeypatch.setattr(api, "client", httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)))
     monkeypatch.setattr(api, "_app_token", None)
+    monkeypatch.setattr(api, "_filters_cache", {})
     monkeypatch.setattr(api, "_app_token_lock", api.asyncio.Lock())
 
     async def no_sleep(_):

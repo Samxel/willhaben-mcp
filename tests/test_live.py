@@ -22,6 +22,7 @@ async def fresh_client(monkeypatch):
     client = httpx.AsyncClient(http2=True)
     monkeypatch.setattr(api, "client", client)
     monkeypatch.setattr(api, "_app_token_lock", api.asyncio.Lock())
+    monkeypatch.setattr(api, "_filters_cache", {})
     yield
     await client.aclose()
 
@@ -44,7 +45,7 @@ async def test_filtered_search_pages_on(call):
 
 async def test_cars_and_property(call):
     cars = await call("search_autos", make="BMW", model="3er", price_to=15000, rows=3)
-    assert cars["results"]
+    assert all(car["model"] == "3er-Reihe" for car in cars["results"]) and cars["results"]
     flats = await call("search_immobilien", property_type="Wohnung mieten", area="wien", rows=3)
     assert flats["results"]
     models = await call("list_car_models", make="BMW")
@@ -54,3 +55,30 @@ async def test_cars_and_property(call):
 async def test_brand_lookup(call):
     brands = await call("search_brands", category=2722, term="")
     assert "count" in brands
+
+
+async def test_category_filters_and_handover_narrow_a_search(call):
+    storage = (await call("get_category_filters", category=2722))["filters"]["Speicherkapazität"]
+    assert storage["128 GB"] > 100
+    everything = await call("search_willhaben", keyword="iPhone 13", category=2722)
+    narrowed = await call("search_willhaben", keyword="iPhone 13", category=2722, filters=["128 GB"],
+                          handover="versand", rows=10)
+    assert 0 < narrowed["rows_found"] < everything["rows_found"]
+    assert all(hit["ships"] for hit in narrowed["results"])
+    detail = await call("get_ad_detail", ad_id=narrowed["results"][0]["id"])
+    assert detail["ships"] and detail["attributes"]["Speicherkapazität"] == "128 GB"
+
+
+@pytest.mark.parametrize("category, size", [("Damenmode", {"clothing_size": "38"}), ("Damenmode", {"shoe_size": "38"}),
+                                            ("Herrenmode", {"shoe_size": "43"}), ("Herrenmode", {"clothing_size": "M"})])
+async def test_sizes_find_something(call, category, size):
+    assert (await call("search_willhaben", category=category, **size))["rows_found"] > 1000
+
+
+async def test_brand_name_price_stats_and_other_ads(call):
+    result = await call("search_willhaben", category="Notebooks", brand="Lenovo", seller="haendler",
+                        price_stats=True, rows=1)
+    stats = result["price_stats"]
+    assert stats["min"] <= stats["p25"] <= stats["median"] <= stats["p75"] <= stats["max"]
+    seller = await call("get_ad_seller", ad_id=result["results"][0]["id"], ads=3)
+    assert seller["ads_total"] >= 1 and "other_ads" in seller

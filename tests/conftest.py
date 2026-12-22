@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from willhaben import server as main  # noqa: E402
 from mcp import Client  # noqa: E402
-from willhaben import api, autos  # noqa: E402
+from willhaben import api  # noqa: E402
 
 
 @pytest.fixture
@@ -53,8 +53,6 @@ def wh(monkeypatch):
     monkeypatch.setattr(api, "client", httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)))
     monkeypatch.setattr(api, "_app_token", None)
     monkeypatch.setattr(api, "_app_token_lock", api.asyncio.Lock())
-    # model names learned by an earlier test would spare this one its request
-    monkeypatch.setattr(autos, "MODEL_NAMES", {})
 
     async def no_sleep(_):
         pass

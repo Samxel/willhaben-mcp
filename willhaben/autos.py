@@ -101,11 +101,6 @@ def _car_models_from_response(data: dict) -> dict:
     return out
 
 
-# model id -> name, learned from every model list fetched, so a car hit can
-# name its model instead of carrying willhaben's bare id
-MODEL_NAMES: dict[str, str] = {}
-
-
 async def fetch_models(make_id: str) -> dict:
     """Fetch a make's models ({id: label}) from the navigation endpoint."""
     params = {"isNavigation": "true", "CAR_MODEL/MAKE": make_id, "sfId": str(uuid.uuid4())}
@@ -115,9 +110,7 @@ async def fetch_models(make_id: str) -> dict:
         "Accept": "application/json",
     }
     response = await api.get(AUTO_NAV_URL, params=params, headers=headers)
-    models = _car_models_from_response(response.json())
-    MODEL_NAMES.update(models)
-    return models
+    return _car_models_from_response(response.json())
 
 
 async def resolve_model(model: Union[int, str], make_id: Optional[str]) -> str:
@@ -153,12 +146,10 @@ def summarize_car(ad: dict) -> dict:
     # ENGINE/EFFECT is kW, the same unit the power_from/power_to filters take --
     # ads and buyers talk in PS, so give both rather than one mislabelled number.
     power_kw = summaries.to_float(attr.get("ENGINE/EFFECT"))
-    make, year = attr.get("CAR_MODEL/MAKE"), attr.get("YEAR_MODEL")
+    year = attr.get("YEAR_MODEL")
     result.update({
-        # willhaben only sends ids; the make list ships with the server, model
-        # names are known once that make's models have been fetched
-        "make": CAR_MAKES.get(int(make)) if str(make or "").isdigit() else make,
-        "model": MODEL_NAMES.get(str(attr.get("CAR_MODEL/MODEL"))),
+        "make": attr.get("CAR_MODEL/MAKE"),
+        "model": attr.get("CAR_MODEL/MODEL"),
         "variant": attr.get("CAR_MODEL/MODEL_SPECIFICATION"),
         "year": int(year) if str(year or "").isdigit() else None,
         "mileage_km": int(mileage) if mileage not in (None, "") else None,

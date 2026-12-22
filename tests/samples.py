@@ -27,7 +27,7 @@ def ad(ad_id, title, *, price=None, body="", private=True, location="Wien, 02. B
     }
 
 
-def car(ad_id, title, *, price, make="1005", model="1042", year=2015, mileage=150000, kw=140, **extra):
+def car(ad_id, title, *, price, make="BMW", model="3er-Reihe", year=2015, mileage=150000, kw=140, **extra):
     return ad(ad_id, title, price=price, seo=f"gebrauchtwagen/d/auto/x-{ad_id}/", CAR_MODEL__MAKE=make,
               CAR_MODEL__MODEL=model, YEAR_MODEL=year, MILEAGE=mileage, ENGINE__EFFECT=kw,
               ENGINE__FUEL_RESOLVED="Diesel", TRANSMISSION_RESOLVED="Automatik",

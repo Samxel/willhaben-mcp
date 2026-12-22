@@ -29,12 +29,11 @@ async def test_a_paid_listing_outside_the_filters_is_dropped(bmw, call):
 
 
 async def test_hits_name_make_and_model(bmw, call):
-    bmw.on("ad-search.willhaben.at", AUTOS, search([car(1, "BMW X3 xDrive20d", price=56900, model="1055")]))
+    bmw.on("ad-search.willhaben.at", AUTOS, search([car(1, "BMW X3 xDrive20d", price=56900, model="X3")]))
     hit = (await call("search_autos", make="BMW"))["results"][0]
     assert (hit["make"], hit["model"], hit["year"]) == ("BMW", "X3", 2015)
-    # the model list is fetched once per make, not per search
-    await call("search_autos", make="BMW")
-    assert len(bmw.sent(AUTOS)) == 3  # two searches, one model list (both share the path)
+    # the hit carries the name, so no model list is fetched for it
+    assert len(bmw.sent(AUTOS)) == 1
 
 
 def paged(ads):

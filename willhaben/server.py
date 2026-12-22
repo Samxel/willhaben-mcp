@@ -834,15 +834,7 @@ async def search_autos(
     if areas:
         params["areaId"] = areas
 
-    make_id = params.get("CAR_MODEL/MAKE")
-
     async def summarize_page(ads):
-        model_ids = {str(summaries.ad_attributes(ad).get("CAR_MODEL/MODEL")) for ad in ads}
-        if make_id and not model_ids <= autos.MODEL_NAMES.keys():
-            try:  # one request per make, then the names are known for good
-                await autos.fetch_models(make_id)
-            except httpx.HTTPError:
-                pass
         return [autos.summarize_car(ad) for ad in ads]
 
     # willhaben puts a paid dealer listing on top of a make search whatever the
@@ -939,8 +931,6 @@ async def search_immobilien(
 
     ``exclude``, ``require`` and ``hide_reserved`` work as in
     ``search_willhaben``, e.g. ``exclude=["befristet", "provision"]``.
-    Property hits carry no description, so ``require`` only looks at the
-    title here.
 
     Args:
         property_type: Id or name from ``list_immobilien_types``, e.g.

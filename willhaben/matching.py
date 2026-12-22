@@ -6,9 +6,14 @@ import unicodedata
 from typing import Optional
 
 
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
+
+
 def fold(s: str) -> str:
-    """Lowercase and strip accents, so "Grün" and "gruen" compare equal."""
-    return unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
+    """Lowercase, umlauts spelled out and accents stripped, so "Grün" and
+    "gruen" compare equal."""
+    text = unicodedata.normalize("NFC", str(s)).translate(_UMLAUTS)
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
 
 
 def norm(s: str) -> str:
@@ -17,20 +22,38 @@ def norm(s: str) -> str:
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
-# Ads fuse series and model number ("RTX4070"); split those so a keyword written
-# with a space still matches, and the other way round.
-_FUSED_RE = re.compile(r"^([a-z]{2,4})(\d{3,5})$")
+# Ads fuse series and model number ("RTX4070", "iPhone13Pro"); split those so a
+# keyword written with a space still matches, and the other way round. Short
+# names need three digits, or "PS5" and "S23" would fall apart.
+_FUSED_RE = re.compile(r"^([a-z]{2,4}(?=\d{3})|[a-z]{5,})(\d{1,5})([a-z]{0,5})$")
+
+
+def _words(text: str) -> list[str]:
+    out = []
+    for token in _TOKEN_RE.findall(fold(text or "")):
+        fused = _FUSED_RE.match(token)
+        out.extend(filter(None, fused.groups()) if fused else [token])
+    return out
 
 
 def tokens(text: str) -> set:
     """Comparable word tokens of a title or keyword. Fused model codes are
     replaced by their parts on both sides, so "RTX4070" and "RTX 4070" match
     each other whichever one the keyword uses."""
-    out = set()
-    for token in _TOKEN_RE.findall(fold(text or "")):
-        fused = _FUSED_RE.match(token)
-        out.update(fused.groups() if fused else [token])
-    return out
+    return set(_words(text))
+
+
+# "8/128GB" and "8+128 GB" are RAM and storage sharing one unit
+_SHARED_UNIT_RE = re.compile(r"(\d+)\s*[/+]\s*\d+\s*([a-z]+)")
+
+
+def spec_tokens(text: str) -> set:
+    """The tokens of an ad text plus every number joined with the word after
+    it, so "128 GB" also carries "128gb"."""
+    words = _words(text)
+    joined = {a + b for a, b in zip(words, words[1:]) if a.isdigit() and b.isalpha()}
+    shared = {number + unit for number, unit in _SHARED_UNIT_RE.findall(fold(text or ""))}
+    return set(words) | joined | shared
 
 
 # A number and its unit: sellers write the same storage size as "128GB",
@@ -38,40 +61,37 @@ def tokens(text: str) -> set:
 _NUM_UNIT_RE = re.compile(r"^(\d+)\s*([a-z]+)$")
 
 
-def term_forms(term: str) -> list[set]:
-    """The token sets a filter term may appear as. Everything is one form,
-    except a number with a unit, which is also accepted split in two -- that way
-    a term matches whichever way the seller spelled it, without changing how the
-    rest of a title is read."""
+def term_words(term: str) -> set:
+    """The words a filter term needs, a number with its unit being one word."""
     folded = fold(term).strip()
     match = _NUM_UNIT_RE.match(folded)
-    if not match:
-        return [tokens(folded)]
-    number, unit = match.groups()
-    return [{f"{number}{unit}"}, {number, unit}]
+    return {"".join(match.groups())} if match else tokens(folded)
 
 
-def has_term(tokens: set, forms: list[set]) -> bool:
-    """Whether a title (or ad text) carries a filter term. A word matches in
+def has_term(words: set, term: set) -> bool:
+    """Whether an ad's ``spec_tokens`` carry a filter term. A word matches in
     full, or as the tail of a German compound ("kabel" catches "Ladekabel"), but
     never one that merely starts with it -- otherwise "pro" would throw away
     every "Prozessor" and "provisionsfrei" and be useless for separating an
-    iPhone 13 from an iPhone 13 Pro."""
-    return any(all(any(token == word or token.endswith(word) for token in tokens)
-                   for word in form)
-               for form in forms)
+    iPhone 13 from an iPhone 13 Pro. One with a number only matches in full, or
+    "8gb" would be found in "128gb"."""
+    return all(t in words or (not t[0].isdigit() and any(w.endswith(t) for w in words)) for t in term)
 
 
 # willhaben has no reserved/sold flag in the API -- sellers write it into the
 # title, in every bracket style there is: "(reserviert)", "*reserviert*",
 # "RESERVIERT - ...". Only those set-apart forms count, so a title that merely
-# talks about reserving ("Artikel werden nicht reserviert") is not a match.
+# talks about it ("Artikel werden nicht reserviert", "Verkauft wird ...") is not
+# a match.
+_TALK = r"(?!\s+(?:wird|werden)\b)"
+
+
 def _marker_re(words: str) -> re.Pattern:
     return re.compile(
         # bracketed or leading, in any case ...
-        rf"(?i:(?:^\s*|[(\[*/|-]\s*)(?:{words})\b|\b(?:{words})\s*[)\]*])"
+        rf"(?i:(?:^\s*|[(\[*/|-]\s*)(?:{words})\b{_TALK}|\b(?:{words})\s*[)\]*])"
         # ... or shouted anywhere in the title
-        rf"|\b(?:{words.upper()})\b"
+        rf"|(?<!NICHT )\b(?:{words.upper()})\b(?i:{_TALK})"
     )
 
 

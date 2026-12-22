@@ -18,6 +18,8 @@ IMMO = "/restapi/v2/search/atz/2/"
     ("Graz", "Graz"),                       # not Graz-Umgebung
     ("innsbruck-land", "Innsbruck-Land"),
     ("Mürzzuschlag", "Bruck-Mürzzuschlag"),
+    ("Voecklabruck", "Vöcklabruck"),
+    ("St. Poelten", "Sankt Pölten"),
 ])
 def test_a_district_resolves_by_name_or_postcode(value, label):
     assert regions.resolve(value)["label"] == label

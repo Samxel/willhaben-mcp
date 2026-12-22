@@ -6,6 +6,7 @@ filter works the same for the marketplace, cars and real estate."""
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Optional, Union
 
@@ -42,7 +43,7 @@ def resolve(value: Union[int, str]) -> dict:
             return BY_ID[int(text)]
         if text in BY_POSTCODE:
             return BY_POSTCODE[text]
-    q = matching.norm(text)
+    q = matching.norm(re.sub(r"^st\b\.?", "sankt", text, flags=re.I))
     exact = [d for d in DISTRICTS if q == matching.norm(d["label"]) or q in _segments(d["label"])]
     matches = exact or [d for d in DISTRICTS if q and q in matching.norm(d["label"])]
     if len(matches) == 1:

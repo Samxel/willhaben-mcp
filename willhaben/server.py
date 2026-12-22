@@ -224,22 +224,23 @@ def _keeper(keyword: Optional[str], *, title_only: bool, require, exclude, hide_
     whether any is set (then pages are pulled until enough hits pass).
     ``extra`` is a further check that does not by itself call for paging on."""
     wanted = matching.tokens(keyword) if (title_only and keyword) else set()
-    excluded = [matching.term_forms(t) for t in (exclude or []) if str(t).strip()]
-    required = [matching.term_forms(t) for t in (require or []) if str(t).strip()]
+    excluded = [matching.term_words(t) for t in (exclude or []) if str(t).strip()]
+    required = [matching.term_words(t) for t in (require or []) if str(t).strip()]
 
     def keep(ad: dict) -> bool:
         if extra and not extra(ad):
             return False
-        tokens = matching.tokens(ad["title"] or "")
-        if wanted and not wanted <= tokens:
+        title = ad["title"] or ""
+        if wanted and not wanted <= matching.tokens(title):
             return False
-        if any(matching.has_term(tokens, forms) for forms in excluded):
+        words = matching.spec_tokens(title)
+        if any(matching.has_term(words, term) for term in excluded):
             return False
         if required:
             # a spec is written wherever the seller felt like it, so look at the
             # whole ad rather than demanding it in the title
-            text = tokens | matching.tokens(ad.get("description") or "")
-            if not all(matching.has_term(text, forms) for forms in required):
+            text = words | matching.spec_tokens(ad.get("description") or "")
+            if not all(matching.has_term(text, term) for term in required):
                 return False
         return not (hide_reserved and ad.get("status"))
 

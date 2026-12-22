@@ -7,21 +7,36 @@ from willhaben import marktplatz, matching, summaries
 
 def test_tokens_split_fused_model_codes():
     assert matching.tokens("Gigabyte RTX4070 Windforce") == {"gigabyte", "rtx", "4070", "windforce"}
-    assert matching.tokens("Grün") == {"grun"}
+    assert matching.tokens("iPhone13Pro 128GB") == {"iphone", "13", "pro", "128gb"}
+    assert matching.tokens("PS5") == {"ps5"}
+
+
+def test_umlauts_match_however_they_are_spelled():
+    assert matching.fold("Grün") == matching.fold("gruen") == matching.fold("Gru\u0308n")
+    assert matching.fold("Größe") == "groesse" and matching.fold("Café") == "cafe"
+
+
+def has(term, title):
+    return matching.has_term(matching.spec_tokens(title), matching.term_words(term))
 
 
 def test_a_number_with_its_unit_matches_however_it_is_spelled():
-    forms = matching.term_forms("128 GB")
-    for title in ("iPhone 13 128GB", "iPhone 13 128 GB", "iPhone 13 128gb"):
-        assert matching.has_term(matching.tokens(title), forms), title
-    assert not matching.has_term(matching.tokens("iPhone 13 256GB"), forms)
+    for title in ("iPhone 13 128GB", "iPhone 13 128 GB", "iPhone 13 128gb", "MacBook [128] GB", "Galaxy 8/128GB"):
+        assert has("128 GB", title), title
+    assert not has("128 GB", "iPhone 13 256GB")
+    assert has("4070 ti", "RTX4070Ti") and has("4070", "RTX4070Ti")
+
+
+def test_a_number_never_matches_the_end_of_a_longer_one():
+    for title in ("MacBook 128GB", "MacBook 128 GB", "iPhone 8 128GB"):
+        assert not has("8gb", title), title
+    assert has("8gb", "Galaxy S23 8/128GB") and has("8gb", "MacBook 8 GB 256 GB")
 
 
 def test_exclude_matches_words_and_compound_tails_but_not_prefixes():
-    pro = matching.term_forms("pro")
-    assert matching.has_term(matching.tokens("iPhone 13 Pro"), pro)
-    assert not matching.has_term(matching.tokens("Intel Prozessor"), pro)
-    assert matching.has_term(matching.tokens("USB Ladekabel"), matching.term_forms("kabel"))
+    assert has("pro", "iPhone 13 Pro") and has("pro", "iPhone13Pro")
+    assert not has("pro", "Intel Prozessor")
+    assert has("kabel", "USB Ladekabel")
 
 
 @pytest.mark.parametrize("title, status", [
@@ -29,6 +44,10 @@ def test_exclude_matches_words_and_compound_tails_but_not_prefixes():
     ("*RESERVIERT* iPhone 13", "reserved"),
     ("iPhone 13 - verkauft", "sold"),
     ("Artikel werden nicht reserviert", "active"),
+    ("Verkauft wird ein Sofa", "active"),
+    ("VERKAUFT WIRD EIN SOFA", "active"),
+    ("Wird NICHT RESERVIERT", "active"),
+    ("Kasten - abgeholt werden muss er in Wien", "active"),
     ("iPhone 13 128GB", "active"),
 ])
 def test_status_comes_from_the_title_marker(title, status):

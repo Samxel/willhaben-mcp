@@ -546,15 +546,45 @@ DEALER_PROFILE_URL = "https://api.willhaben.at/restapi/v2/dealerprofile"
 
 @_tool
 @api.tool_errors("seller")
-async def get_ad_seller(ad_id: Union[str, int]) -> dict:
+async def get_ad_seller(ad_id: Union[str, int], ads: int = 0) -> dict:
     """Who sells an ad: name, private or dealer, rating and reply
     time for private sellers, member since, and location. For a trust check the
     ad itself does not answer.
 
     Args:
         ad_id: The ad id from a search.
+        ads: Also list up to this many of the seller's other ads (at most 20),
+            to buy several things at once or tell a dealer posing as private.
     """
     detail = await api.fetch_detail(ad_id)
+    seller = await _seller(ad_id, detail)
+    if ads > 0:
+        seller.update(await _other_ads(ad_id, detail, min(ads, MAX_SELLER_ADS)))
+    return seller
+
+
+MAX_SELLER_ADS = 20
+
+
+async def _other_ads(ad_id: Union[str, int], detail: dict, limit: int) -> dict:
+    """The seller's other ads, newest first, from the link the ad carries for
+    them: its path differs by vertical and by private or dealer."""
+    uri = next((link.get("uri") for w in detail.get("widgets", []) for link in w.get("contextLinkList") or []
+                if link.get("id") == "furtherAds"), None)
+    if not uri:
+        return {}
+    # one more than asked for, as the ad itself is among them
+    url = httpx.URL(uri).copy_merge_params({"rows": limit + 1, "sort": api.sort["actuality"], "sfId": str(uuid.uuid4())})
+    data = (await api.get(str(url), headers=api.search_headers())).json()
+    hits = [summaries.summarize_ad(ad) for ad in data.get("advertSummaryList", {}).get("advertSummary", [])]
+    return {
+        "ads_total": data.get("rowsFound"),
+        "other_ads": [{k: hit[k] for k in ("id", "title", "price_amount", "price", "status", "url")}
+                      for hit in hits if str(hit["id"]) != str(ad_id)][:limit],
+    }
+
+
+async def _seller(ad_id: Union[str, int], detail: dict) -> dict:
     tms = detail.get("taggingData", {}).get("tmsDataValues", {}).get("tmsData", {})
     seller_id = tms.get("seller_id")
     name = tms.get("seller_name")

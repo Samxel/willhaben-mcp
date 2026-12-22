@@ -112,6 +112,20 @@ async def test_seller_lookup_for_a_private_seller(wh, call):
     assert (result["type"], result["rating"], result["member_since"]) == ("private", 4.8, "2014-12-19")
 
 
+async def test_a_sellers_other_ads_come_only_when_asked_for(wh, call):
+    wh.on("publicapi.willhaben.at", DETAIL, detail(7, "iPhone 13"))
+    further = "/restapi/v2/search/atz/5/403"
+    wh.on("ad-search.willhaben.at", further, search([ad(i, f"iPhone {i}", price=300, body="lang") for i in range(6, 10)],
+                                                     rows_found=12))
+    assert "other_ads" not in await call("get_ad_seller", ad_id="7")
+    assert not wh.sent(further)
+    result = await call("get_ad_seller", ad_id="7", ads=2)
+    assert ([a["id"] for a in result["other_ads"]], result["ads_total"]) == (["6", "8"], 12)
+    assert "description" not in result["other_ads"][0]
+    sent = wh.sent(further)[0].url.params
+    assert (sent["orgId"], sent["rows"]) == ("23628265", "3")
+
+
 async def test_car_search_maps_filters_and_power(wh, call):
     wh.on("ad-search.willhaben.at", AUTOS, search([car(1, "BMW 320d Touring", price=9800)]))
     result = await call("search_autos", make="BMW", fuel="Diesel", price_to=15000)

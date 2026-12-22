@@ -59,6 +59,9 @@ def detail(ad_id, title, *, description="Funktioniert einwandfrei.", price=150, 
             {"type": "PICTURE_SLIDER", "advertImageList": [
                 {"referenceImageUrl": f"https://cache.willhaben.at/mmo/{ad_id}_{i}.jpg",
                  "mainImageUrl": f"https://cache.willhaben.at/mmo/{ad_id}_{i}_hoved.jpg"} for i in range(images)]},
+            {"type": "SELLER_DETAILS_PRIVATE", "contextLinkList": [
+                {"id": "userPicture", "uri": None},
+                {"id": "furtherAds", "uri": f"https://ad-search.willhaben.at/restapi/v2/search/atz/5/403?orgId={seller_id}"}]},
             {"type": "TITLE_WITH_PRICE", "formattedPrice": f"€ {price}", "deliveryCosts": None},
             {"type": "PARAGRAPHED_TEXT", "teaser": "Privatperson"},
             {"type": "PARAGRAPHED_TEXT", "teaser": description},

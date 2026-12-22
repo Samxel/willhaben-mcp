@@ -4,6 +4,7 @@ import functools
 import inspect
 import json
 import logging
+import statistics
 import uuid
 from typing import Annotated, Literal, Optional, TypeVar, Union
 
@@ -234,12 +235,12 @@ def _keeper(keyword: Optional[str], *, title_only: bool, require, exclude, hide_
     return keep, bool(wanted or excluded or required or hide_reserved)
 
 
-async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_page, keep,
+async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize, keep,
                 post_filtered: bool) -> dict:
     """Page through a willhaben search from ``offset`` until ``rows`` hits pass
     ``keep``. Without a filter one page of ``rows`` is all it takes; with one,
     full pages are pulled until enough pass or FILTER_MAX_SCAN ads were looked
-    at. ``summarize_page`` turns a page of raw adverts into hits."""
+    at. ``summarize`` turns a raw advert into a hit."""
     headers = api.search_headers()
     results: list = []
     cursor, rows_found = offset, None
@@ -250,7 +251,7 @@ async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_pag
         data = (await api.get(url, params=params, headers=headers)).json()
         rows_found = data.get("rowsFound")
         ads = data.get("advertSummaryList", {}).get("advertSummary", [])
-        for summary in await summarize_page(ads):
+        for summary in map(summarize, ads):
             cursor += 1
             if not keep(summary):
                 continue
@@ -269,6 +270,32 @@ async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize_pag
     if post_filtered:
         result["scanned"] = cursor - offset
     return result
+
+
+STATS_ROWS = 100
+STATS_PAGES = 3
+
+
+async def _price_stats(url: str, params: dict, summarize, keep) -> dict:
+    """The spread of asking prices over the newest ads that pass ``keep``,
+    whatever the search itself is sorted by: the cheapest ads alone would make
+    any price look high."""
+    async def page(number: int) -> list[dict]:
+        query = {**params, "rows": STATS_ROWS, "offset": number * STATS_ROWS, "sort": api.sort["actuality"]}
+        data = (await api.get(url, params=query, headers=api.search_headers())).json()
+        return data.get("advertSummaryList", {}).get("advertSummary", [])
+
+    pages = await asyncio.gather(*(page(n) for n in range(STATS_PAGES)))
+    # an ad posted in between shifts the pages, so one can turn up twice
+    hits = {ad.get("id"): summarize(ad) for ads in pages for ad in ads}
+    # 0 and 1 EUR stand for "make an offer"
+    prices = sorted(h["price_amount"] for h in hits.values() if (h["price_amount"] or 0) > 1 and keep(h))
+    stats: dict = {"ads_checked": len(hits), "priced": len(prices)}
+    if len(prices) > 1:
+        p25, median, p75 = statistics.quantiles(prices, n=4, method="inclusive")
+        stats.update({"min": prices[0], "p25": round(p25), "median": round(median), "p75": round(p75),
+                      "max": prices[-1]})
+    return stats
 
 
 @_tool
@@ -297,6 +324,7 @@ async def search_willhaben(
     hide_reserved: bool = False,
     handover: Optional[marktplatz.Handover] = None,
     last_48h: bool = False,
+    price_stats: bool = False,
     rows: int = 4,
     offset: int = 0,
 ) -> dict:
@@ -326,6 +354,11 @@ async def search_willhaben(
     Don't exclude ordinary nouns like "case" or "akku", real listings use them
     too ("Akku 100%"). Keep accessories out with ``price_from`` at about 15-20%
     of the product's real price instead.
+
+    For what something goes for used, set ``price_stats`` rather than reading
+    many hits: ``median`` and the middle half (``p25`` to ``p75``) of the
+    asking prices among the newest 300 ads. It counts what the filters let
+    through, so keep accessories and other models out first.
 
     Hits carry ``condition`` and ``ships`` where the seller stated them, so
     neither needs ``get_ad_detail``.
@@ -416,11 +449,11 @@ async def search_willhaben(
     if last_48h:
         params["periode"] = 2
 
-    async def summarize_page(ads):
-        return [summaries.summarize_ad(ad) for ad in ads]
-
-    return await _scan(api.BASE_URL, params, rows=rows, offset=offset, summarize_page=summarize_page,
-                       keep=keep, post_filtered=post_filtered)
+    result = await _scan(api.BASE_URL, params, rows=rows, offset=offset, summarize=summaries.summarize_ad,
+                         keep=keep, post_filtered=post_filtered)
+    if price_stats:
+        result["price_stats"] = await _price_stats(api.BASE_URL, params, summaries.summarize_ad, keep)
+    return result
 
 
 MAX_DETAILS = 10
@@ -786,6 +819,7 @@ async def search_autos(
     area: Optional[Many[api.Bundesland]] = None,
     district: Optional[Many[Union[int, str]]] = None,
     last_48h: bool = False,
+    price_stats: bool = False,
     rows: int = 4,
     offset: int = 0,
 ) -> dict:
@@ -800,7 +834,7 @@ async def search_autos(
     filters say; hits outside the requested ranges are dropped and counted in
     ``dropped_off_filter``.
 
-    ``exclude``, ``require`` and ``hide_reserved`` work as in
+    ``exclude``, ``require``, ``hide_reserved`` and ``price_stats`` work as in
     ``search_willhaben`` and page on until ``rows`` cars pass, e.g.
     ``exclude=["motorschaden", "export", "bastler"]``. Car hits carry no
     description, so ``require`` only looks at the title here.
@@ -875,9 +909,6 @@ async def search_autos(
     if areas:
         params["areaId"] = areas
 
-    async def summarize_page(ads):
-        return [autos.summarize_car(ad) for ad in ads]
-
     # willhaben puts a paid dealer listing on top of a make search whatever the
     # filters say (a 48k car for "up to 15k"); drop anything outside them
     bounds = [("price_amount", price_from, price_to), ("year", year_from, year_to),
@@ -895,9 +926,11 @@ async def search_autos(
     keep, post_filtered = _keeper(keyword, title_only=False, require=require, exclude=exclude,
                                   hide_reserved=hide_reserved, extra=in_bounds)
     result = await _scan(autos.AUTO_RESULTS_URL, params, rows=rows, offset=offset,
-                         summarize_page=summarize_page, keep=keep, post_filtered=post_filtered)
+                         summarize=autos.summarize_car, keep=keep, post_filtered=post_filtered)
     if dropped:
         result["dropped_off_filter"] = dropped
+    if price_stats:
+        result["price_stats"] = await _price_stats(autos.AUTO_RESULTS_URL, params, autos.summarize_car, keep)
     return result
 
 
@@ -959,6 +992,7 @@ async def search_immobilien(
     district: Optional[Many[Union[int, str]]] = None,
     postcode: Optional[Many[str]] = None,
     last_48h: bool = False,
+    price_stats: bool = False,
     rows: int = 4,
     offset: int = 0,
 ) -> dict:
@@ -970,7 +1004,7 @@ async def search_immobilien(
     ``living_area_m2``, ``plot_area_m2``, ``rooms``, ``floor``, ``district`` and
     ``address``.
 
-    ``exclude``, ``require`` and ``hide_reserved`` work as in
+    ``exclude``, ``require``, ``hide_reserved`` and ``price_stats`` work as in
     ``search_willhaben``, e.g. ``exclude=["befristet", "provision"]``.
 
     Args:
@@ -1038,16 +1072,15 @@ async def search_immobilien(
 
     url = f"{immobilien.IMMO_RESULTS_BASE}/{immobilien.IMMO_SEARCH_PREFIX}/{catid}"
 
-    async def summarize_page(ads):
-        return [immobilien.summarize_immo(ad) for ad in ads]
-
     wanted_codes = {str(c).strip() for c in (postcode or []) if str(c).strip()}
     keep, post_filtered = _keeper(keyword, title_only=False, require=require, exclude=exclude,
                                   hide_reserved=hide_reserved,
                                   extra=(lambda hit: hit.get("postcode") in wanted_codes) if wanted_codes else None)
     post_filtered = post_filtered or bool(wanted_codes)
-    result = await _scan(url, params, rows=rows, offset=offset, summarize_page=summarize_page,
+    result = await _scan(url, params, rows=rows, offset=offset, summarize=immobilien.summarize_immo,
                          keep=keep, post_filtered=post_filtered)
+    if price_stats:
+        result["price_stats"] = await _price_stats(url, params, immobilien.summarize_immo, keep)
     return {"property_type": immobilien.IMMO_TYPES.get(int(catid)), **result}
 
 

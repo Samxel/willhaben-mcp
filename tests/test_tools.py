@@ -179,3 +179,22 @@ async def test_detail_of_several_ads_at_once(wh, call):
     from conftest import ToolFailed
     with pytest.raises(ToolFailed, match="either 'ad_id' or 'ids'"):
         await call("get_ad_detail")
+
+
+async def test_price_stats_sum_up_the_newest_matching_ads(wh, call):
+    ads = ([ad(i, "iPhone 13", price=200 + i) for i in range(101)]
+           + [ad(500, "iPhone 13 Pro", price=900), ad(501, "iPhone 13", price=1), ad(502, "iPhone 13")])
+    wh.on("ad-search.willhaben.at", SEARCH, paged(ads))
+    result = await call("search_willhaben", keyword="iPhone 13", exclude=["pro"], sort_by="price_asc",
+                        price_stats=True, rows=1)
+    assert len(result["results"]) == 1
+    assert result["price_stats"] == {"ads_checked": 104, "priced": 101, "min": 200.0, "p25": 225, "median": 250,
+                                     "p75": 275, "max": 300.0}
+    # sorted by newest whatever the search asks for
+    assert [r.url.params["sort"] for r in wh.sent(SEARCH)] == ["3", "1", "1", "1"]
+
+
+async def test_price_stats_without_enough_prices_say_how_many(wh, call):
+    wh.on("ad-search.willhaben.at", AUTOS, paged([car(1, "BMW 320d", price=9800)]))
+    result = await call("search_autos", make="BMW", price_stats=True)
+    assert result["price_stats"] == {"ads_checked": 1, "priced": 1}

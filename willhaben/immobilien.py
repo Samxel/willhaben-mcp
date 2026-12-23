@@ -47,7 +47,8 @@ def resolve_type(property_type: Union[int, str]) -> str:
         if tid not in IMMO_TYPES:
             raise ToolError(f"Unknown property-type id {tid}. Use list_immobilien_types.")
         return str(tid)
-    matches = _IMMO_TYPE_BY_NAME.get(matching.norm(property_type), [])
+    matches = (_IMMO_TYPE_BY_NAME.get(matching.norm(property_type))
+               or [i for i, label in IMMO_TYPES.items() if matching.stem(label) == matching.stem(property_type)])
     if not matches:
         raise ToolError(f"Unknown property type '{property_type}'. Use list_immobilien_types.")
     if len(matches) > 1:
@@ -104,9 +105,12 @@ def summarize_immo(ad: dict) -> dict:
     attr = summaries.ad_attributes(ad)
     plot = summaries.to_float(attr.get("PLOT/AREA"))
     # on a plot ESTATE_SIZE only repeats the plot area
-    living = summaries.to_float(attr.get("ESTATE_SIZE/LIVING_AREA") or (None if plot else attr.get("ESTATE_SIZE")))
+    living = summaries.to_float(attr.get("ESTATE_SIZE/LIVING_AREA") or attr.get("ESTATE_SIZE/USEABLE_AREA")
+                                 or (None if plot else attr.get("ESTATE_SIZE")))
     price_per_m2 = summaries.to_float(attr.get("PRICE/SQUARE_METER"))
     amount = result["price_amount"]
+    if amount is None:
+        price_per_m2 = None
     # office and warehouse rents are often given per m2, in the field for the total
     if attr.get("ADTYPE_ID") == COMMERCIAL_RENT and amount and living and amount < 100 and amount < living:
         price_per_m2 = amount

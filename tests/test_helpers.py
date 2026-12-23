@@ -103,3 +103,10 @@ def test_a_detail_names_the_ads_town_not_the_agents():
     assert (ad["price_amount"], ad["price"]) == (None, "auf Anfrage")
     assert ad["attributes"] == {"Verbrauch": "14.90 kWh/100km"}
     assert detail_of("Ring 1\n4221 Steyregg")["location"] is None
+
+
+def test_commercial_hits_carry_the_usable_area():
+    hit = immobilien.summarize_immo(ad(1, "Halle", price=1, ADTYPE_ID="4", ESTATE_SIZE__USEABLE_AREA="1349",
+                                       PLOT__AREA="11288", PRICE__SQUARE_METER="0.02"))
+    assert (hit["living_area_m2"], hit["plot_area_m2"], hit["price_per_m2"]) == (1349, 11288, None)
+    assert immobilien.resolve_type("Neubauprojekt") == immobilien.resolve_type("Neubauprojekte")

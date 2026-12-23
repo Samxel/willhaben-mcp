@@ -47,3 +47,10 @@ async def test_a_named_category_is_told(wh, call):
     assert "category" not in await call("search_willhaben", category=3276)
     listed = await call("list_categories", query="Fahrrad")
     assert listed["categories"][0]["path"].endswith("> Fahrräder")
+
+
+@pytest.mark.parametrize("word, label", [("Kinderwagen", "Kinderwägen"), ("Kühlschrank", "Kühlschränke"),
+                                         ("Waschmaschine", "Waschmaschinen"), ("Sofa", "Sofas")])
+async def test_a_singular_finds_the_plural(call, word, label):
+    assert marktplatz.CATEGORY_LABEL[int(marktplatz.resolve_category(word))] == label
+    assert any(c["path"].endswith(f"> {label}") for c in (await call("list_categories", query=word))["categories"])

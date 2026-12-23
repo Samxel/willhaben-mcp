@@ -21,6 +21,13 @@ def norm(s: str) -> str:
     return "".join(fold(s).split())
 
 
+def stem(s: str) -> str:
+    """A rough German stem, so a singular finds the plural a label uses:
+    "Kinderwagen" and "Kinderwägen", "Sofa" and "Sofas"."""
+    bare = re.sub(r"([aou])e", r"\1", norm(s))
+    return re.sub(r"(?:en|er|e|n|s)$", "", bare) if len(bare) > 3 else bare
+
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Ads fuse series and model number ("RTX4070", "iPhone13Pro"); split those so a
 # keyword written with a space still matches, and the other way round. Short

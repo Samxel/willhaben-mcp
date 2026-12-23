@@ -121,6 +121,10 @@ def resolve_category(category: Union[int, str]) -> str:
         return str(alias)
     matches = _CATEGORY_BY_NAME.get(matching.norm(category), [])
     if not matches:
+        # nobody asking for a "Lampe" means antiques
+        matches = [cid for cid, label in CATEGORY_LABEL.items() if matching.stem(label) == matching.stem(category)
+                   and not CATEGORY_PATH[cid].startswith("Antiquitäten")]
+    if not matches:
         # names come in any order ("Handys / Smartphones"), but one word of a
         # longer label may be about something else
         wanted = matching.tokens(category)

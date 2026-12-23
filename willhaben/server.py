@@ -702,7 +702,8 @@ async def list_categories(
     if query:
         q = matching.norm(query)
         alias = marktplatz.alias_id(query)
-        ids = [cid for cid, lab in marktplatz.CATEGORY_LABEL.items() if q in matching.norm(lab) or cid == alias]
+        ids = [cid for cid, lab in marktplatz.CATEGORY_LABEL.items() 
+               if q in matching.norm(lab) or matching.stem(query) in matching.stem(lab) or cid == alias]
     else:
         ids = marktplatz.CATEGORY_CHILDREN.get(parent_id, [])
 
@@ -1019,8 +1020,9 @@ async def search_immobilien(
     not fit the type are ignored by willhaben.
 
     Hits carry ``price_amount`` and ``price_per_m2`` next to
-    ``living_area_m2``, ``rooms``, ``floor`` and ``outdoor``. Only plots have
-    ``plot_area_m2`` here (a house's is in ``get_ad_detail``) and ``ownership``:
+    ``living_area_m2``, ``rooms``, ``floor`` and ``outdoor``. Commercial hits have
+    their usable area there. A house's plot is only in ``get_ad_detail``; plots have
+    ``plot_area_m2`` and ``ownership``:
     "Pacht" is a lease, its price a rent. A building project has the price of
     its cheapest and dearest unit (``price_amount``, ``price_amount_to``) and
     ``offer`` (rent or sale).
@@ -1039,7 +1041,7 @@ async def search_immobilien(
         features: e.g. "Garage", "Keller", "Einbauküche".
         outdoor: e.g. "Balkon", "Terrasse", "Garten".
         price_from / price_to: EUR; rent or purchase price, depending on the type.
-        area_from / area_to: Living area in m².
+        area_from / area_to: Living area in m², of commercial property the usable area.
         plot_from / plot_to: Plot area in m².
         postcode: Exact postcodes, e.g. "1070" or "6020"; checked on each hit,
             so pair one outside Vienna with ``area`` or ``district``.
@@ -1074,13 +1076,14 @@ async def search_immobilien(
     outdoor_ids = immobilien.resolve_options(outdoor, immobilien.options("FREE_AREA/FREE_AREA_TYPE"), "outdoor area")
     if outdoor_ids:
         params["FREE_AREA/FREE_AREA_TYPE"] = outdoor_ids
+    size = "USEABLE_AREA" if "Gewerbe" in immobilien.IMMO_TYPES[int(catid)] else "LIVING_AREA"
     room_ids = immobilien.resolve_rooms(rooms)
     if room_ids:
         params["NO_OF_ROOMS_BUCKET"] = room_ids
 
     for val, key in [
         (price_from, "PRICE_FROM"), (price_to, "PRICE_TO"),
-        (area_from, "ESTATE_SIZE/LIVING_AREA_FROM"), (area_to, "ESTATE_SIZE/LIVING_AREA_TO"),
+        (area_from, f"ESTATE_SIZE/{size}_FROM"), (area_to, f"ESTATE_SIZE/{size}_TO"),
         (plot_from, "PLOT/AREA_FROM"), (plot_to, "PLOT/AREA_TO"),
     ]:
         if val is not None:

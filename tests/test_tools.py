@@ -240,3 +240,10 @@ async def test_price_stats_without_enough_prices_say_how_many(wh, call):
     wh.on("ad-search.willhaben.at", AUTOS, paged([car(1, "BMW 320d", price=9800)]))
     result = await call("search_autos", make="BMW", price_stats=True)
     assert result["price_stats"] == {"ads_checked": 1, "priced": 1}
+
+
+@pytest.mark.parametrize("kind, sent", [("Gewerbeimmobilie mieten", "USEABLE"), ("Wohnung mieten", "LIVING")])
+async def test_the_area_filter_fits_the_property(wh, call, kind, sent):
+    wh.on("ad-search.willhaben.at", "/restapi/v2/search/", search([]))
+    await call("search_immobilien", property_type=kind, area_from=150)
+    assert wh.sent("/restapi/v2/search/")[0].url.params[f"ESTATE_SIZE/{sent}_AREA_FROM"] == "150"

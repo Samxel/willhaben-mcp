@@ -51,11 +51,14 @@ def resolve(value: Union[int, str]) -> dict:
     q = _words(re.sub(r"^st\b\.?", "sankt", text, flags=re.I))
     exact = [d for d in DISTRICTS if q == _words(d["label"]) or q in _segments(d["label"])]
     # whole words only: "Gries" is a part of Graz, not Grieskirchen
+    if q == ["wien"]:
+        raise ToolError("For all of Vienna pass area='wien'; a district is one of its Bezirke, e.g. 'Neubau' or '1070'.")
     matches = exact or [d for d in DISTRICTS if q and set(q) <= set(_words(d["label"]))]
     if len(matches) == 1:
         return matches[0]
     if matches:
         names = "; ".join(f"{d['id']} ({d['label']})" for d in matches[:10])
+        names += f" and {len(matches) - 10} more" if len(matches) > 10 else ""
         raise ToolError(f"District {value!r} is ambiguous: {names}. Pass one of the ids.")
     raise ToolError(f"Unknown district {value!r}. Pass a district name such as 'Graz' or 'Neubau', "
                     f"or a Vienna postcode such as '1070'.")

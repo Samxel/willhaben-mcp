@@ -1,6 +1,7 @@
 """Car search: the paid listing is dropped, makes and models are named."""
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from samples import car, page_of, search
 from willhaben import autos
@@ -58,3 +59,9 @@ async def test_exclude_and_require_page_on_until_enough_cars_pass(bmw, call):
                         hide_reserved=True, rows=2)
     assert [r["id"] for r in result["results"]] == ["100", "102"]
     assert result["scanned"] == 58 and not result["has_more"]
+
+
+async def test_the_make_list_holds_no_models(call):
+    assert (await call("list_car_makes", query="golf"))["count"] == 0
+    with pytest.raises(ToolError, match="a model goes into 'model'"):
+        autos.resolve_make("Golf")

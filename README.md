@@ -276,7 +276,7 @@ filters, it comes up again in its own place. The filter and make data ships in `
 
 **`list_car_makes(query, limit=60)`**
 
-List car make ids for `search_autos`. Optional `query` filters by name.
+List the makes for `search_autos`, about 120. Optional `query` filters by name.
 
 **`list_car_models(make)`**
 
@@ -324,7 +324,7 @@ List the real-estate property types for `search_immobilien`.
 **`get_ad_detail(ad_id | ids)`**
 
 Everything about one ad: the full description, itemised attributes, category
-path, precise location and how many photos it has. Works across verticals. Run it on an id you
+path, district and how many photos it has. Works across verticals. Run it on an id you
 got from a search. The mobile API caps the description near 600 characters, so
 when it looks cut off the full clean text is pulled from the ad's web page.
 Pass up to 10 `ids` instead of `ad_id` to compare several in one call; they

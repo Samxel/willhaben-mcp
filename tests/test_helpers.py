@@ -2,7 +2,8 @@
 
 import pytest
 
-from willhaben import marktplatz, matching, summaries
+from samples import ad
+from willhaben import immobilien, marktplatz, matching, summaries
 
 
 def test_tokens_split_fused_model_codes():
@@ -68,3 +69,37 @@ def test_price_amount_falls_back_for_property_ads():
 def test_categories_resolve_by_id_or_exact_name():
     assert marktplatz.resolve_category(2722) == "2722"
     assert marktplatz.resolve_category("Smartphones / Handys") == "2722"
+
+
+def test_commercial_rents_per_square_metre_are_no_totals():
+    hit = immobilien.summarize_immo(ad(1, "Büro", price=12.5, ADTYPE_ID="4", ESTATE_SIZE="504"))
+    assert (hit["price_amount"], hit["price_per_m2"], hit["price"]) == (None, 12.5, "€ 12.5 /m²")
+    hit = immobilien.summarize_immo(ad(1, "Büro", price=700, ADTYPE_ID="4", ESTATE_SIZE="15"))
+    assert (hit["price_amount"], hit["price_per_m2"]) == (700, 46.67)
+
+
+def test_a_building_project_has_a_price_range():
+    hit = immobilien.summarize_immo(ad(1, "Projekt", price=949, PROJECT__UNIT_RENT_TO="984.17", NUMBER_OF_CHILDREN="2"))
+    assert (hit["price_amount"], hit["price_amount_to"], hit["offer"], hit["units"]) == (949, 984.17, "Miete", 2)
+
+
+def test_one_euro_is_no_price_for_property():
+    hit = immobilien.summarize_immo(ad(1, "Grund", price=1))
+    assert (hit["price_amount"], hit["price"]) == (None, "auf Anfrage")
+
+
+def detail_of(address, **tms):
+    return summaries.summarize_ad_detail({"adId": 1, "description": "x", "widgets": [
+        {"type": "MAP_BUTTON", "address": address},
+        {"type": "KEY_VALUE_PAIRS_LIST", "keyValuePairsList": [{"name": "Verbrauch", "value": "14.90 l/100km"}]},
+        {"type": "LIST_TWO_COLUMNS", "rows": [{"columns": [summaries.NO_DETAILS + " bitte direkt den Händler."]}]}],
+        "taggingData": {"tmsDataValues": {"tmsData": {"region_level_3": "Weiz", "post_code": "8181", "exact_price": "0.0",
+                                                      "vertical_id": "3", "publish_date": "2026-12-23T01:39:39.329Z", **tms}}}})
+
+
+def test_a_detail_names_the_ads_town_not_the_agents():
+    ad = detail_of("Hauptplatz 1\n8181 Fünfing, Weiz, Steiermark", fuel="Elektro")
+    assert (ad["location"], ad["district"], ad["published"]) == ("Fünfing", "Weiz", "2026-12-23T01:39")
+    assert (ad["price_amount"], ad["price"]) == (None, "auf Anfrage")
+    assert ad["attributes"] == {"Verbrauch": "14.90 kWh/100km"}
+    assert detail_of("Ring 1\n4221 Steyregg")["location"] is None

@@ -2,6 +2,8 @@
 
 import pytest
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from willhaben import marktplatz
 from conftest import ToolFailed
 from samples import ad, search
@@ -25,3 +27,23 @@ async def test_search_sends_the_resolved_id(wh, call):
     wh.on("ad-search.willhaben.at", "/restapi/v2/search/", search([ad(1, "iPhone 13", price=300)]))
     await call("search_willhaben", keyword="iPhone 13", category="Handys / Smartphones")
     assert wh.sent("/restapi/v2/search/")[0].url.params["ATTRIBUTE_TREE"] == "2722"
+
+
+@pytest.mark.parametrize("word, path", [
+    ("Smartphone", "Smartphones / Telefonie > Smartphones / Handys"), ("Handys", "Smartphones / Telefonie > Smartphones / Handys"),
+    ("Fahrrad", "Sport / Sportgeräte > Fahrräder / Radsport > Fahrräder"), ("Damen", "Mode / Accessoires > Damenmode")])
+def test_an_everyday_word_means_the_goods(word, path):
+    assert marktplatz.CATEGORY_PATH[int(marktplatz.resolve_category(word))] == path
+
+
+def test_one_word_of_a_longer_label_is_no_match():
+    with pytest.raises(ToolError, match="Closest"):
+        marktplatz.resolve_category("Trägersysteme")
+
+
+async def test_a_named_category_is_told(wh, call):
+    wh.on("ad-search.willhaben.at", "/restapi/v2/search/", search([ad(1, "x")]))
+    assert (await call("search_willhaben", category="Damen"))["category"].endswith("Damenmode")
+    assert "category" not in await call("search_willhaben", category=3276)
+    listed = await call("list_categories", query="Fahrrad")
+    assert listed["categories"][0]["path"].endswith("> Fahrräder")

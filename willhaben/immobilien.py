@@ -95,17 +95,30 @@ def resolve_rooms(rooms) -> list[str]:
     return out
 
 
+COMMERCIAL_RENT = "4"
+
+
 def summarize_immo(ad: dict) -> dict:
     """Like :func:`summaries.summarize_ad`, plus the property-specific fields."""
-    result = summaries.summarize_ad(ad)
+    result = summaries.without_token_price(summaries.summarize_ad(ad))
     attr = summaries.ad_attributes(ad)
     plot = summaries.to_float(attr.get("PLOT/AREA"))
     # on a plot ESTATE_SIZE only repeats the plot area
     living = summaries.to_float(attr.get("ESTATE_SIZE/LIVING_AREA") or (None if plot else attr.get("ESTATE_SIZE")))
     price_per_m2 = summaries.to_float(attr.get("PRICE/SQUARE_METER"))
-    if price_per_m2 is None and living and result["price_amount"]:
+    amount = result["price_amount"]
+    # office and warehouse rents are often given per m2, in the field for the total
+    if attr.get("ADTYPE_ID") == COMMERCIAL_RENT and amount and living and amount < 100 and amount < living:
+        price_per_m2 = amount
+        result.update({"price_amount": None, "price": f"{str(attr.get('PRICE_FOR_DISPLAY')).removesuffix('/m²').strip()} /m²"})
+    elif price_per_m2 is None and living and amount:
         price_per_m2 = round(result["price_amount"] / living, 2)
+    rent, sale = (summaries.to_float(attr.get(f"PROJECT/UNIT_{kind}_TO")) for kind in ("RENT", "PRICE"))
     result.update({
+        # a building project: price_amount is its cheapest unit
+        "price_amount_to": rent or sale,
+        "offer": "Miete" if rent else "Kauf" if sale else None,
+        "units": int(attr.get("NUMBER_OF_CHILDREN") or 0) or None if rent or sale else None,
         "property_type": attr.get("PROPERTY_TYPE"),
         "living_area_m2": living,
         "plot_area_m2": plot,

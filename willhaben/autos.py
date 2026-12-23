@@ -32,9 +32,6 @@ def _load_auto_data() -> dict:
 
 _AUTO = _load_auto_data()
 CAR_MAKES: dict[int, str] = {int(k): v for k, v in _AUTO.get("makes", {}).items()}
-# willhaben keeps old ids under the same name that no car uses any more
-_LIVE_MAKES = {"Cupra": 10026, "Genesis": 10039, "Sonstige": 9999}
-CAR_MAKES = {i: name for i, name in CAR_MAKES.items() if _LIVE_MAKES.get(name, i) == i}
 MAKE_ALIASES = {"volkswagen": "VW", "mercedes": "Mercedes-Benz"}
 
 
@@ -57,7 +54,7 @@ def resolve_make(make: Union[int, str]) -> str:
     key = make_key(make)
     matches = _CAR_MAKE_BY_NAME.get(make_key(MAKE_ALIASES.get(key, key)), [])
     if not matches:
-        raise ToolError(f"Unknown make '{make}'. Use list_car_makes.")
+        raise ToolError(f"Unknown make '{make}'. Use list_car_makes; a model goes into 'model'.")
     if len(matches) > 1:
         opts = ", ".join(f"{i} ({CAR_MAKES[i]})" for i in matches[:10])
         raise ToolError(f"Make '{make}' is ambiguous: {opts}. Please pass an id.")
@@ -151,7 +148,7 @@ KW_TO_PS = 1.35962
 
 def summarize_car(ad: dict) -> dict:
     """Like :func:`summaries.summarize_ad`, plus the car-specific fields that matter."""
-    result = summaries.summarize_ad(ad)
+    result = summaries.without_token_price(summaries.summarize_ad(ad))
     attr = summaries.ad_attributes(ad)
     mileage = attr.get("MILEAGE")
     # ENGINE/EFFECT is kW, the same unit the power_from/power_to filters take --

@@ -30,7 +30,7 @@ async def test_descriptions_are_dedented_and_the_listing_stays_small():
     # ~19.3k before titles, null branches and doubled enums left the schemas
     # (~13.8k after); the car and property filters and district added ~1.3k,
     # category filters, price_stats and a seller's other ads ~1.5k
-    assert len(listing) < 17400
+    assert len(listing) < 17800
 
 
 async def test_schemas_carry_no_titles_null_branches_or_doubled_enums():

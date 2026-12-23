@@ -99,6 +99,17 @@ def _index_categories(nodes: list[dict], parent: Optional[int] = None, trail: tu
 _index_categories(_load_categories())
 
 
+# Everyday words whose own label is missing, or names something else in the tree
+CATEGORY_ALIASES = {"smartphone": 2722, "handy": 2722, "fahrrad": 4552, "damen": 3276, "herren": 3393,
+                    "baby": 3928, "laptop": 5831, "notebook": 5831, "tv": 6875}
+
+
+def alias_id(name: str) -> Optional[int]:
+    """The category an everyday word means, in the singular or plural."""
+    key = matching.norm(name)
+    return next((CATEGORY_ALIASES[k] for k in (key, key.removesuffix("s")) if k in CATEGORY_ALIASES), None)
+
+
 def resolve_category(category: Union[int, str]) -> str:
     """Resolve a category given as id or (unique) name to its ATTRIBUTE_TREE id."""
     if isinstance(category, int) or (isinstance(category, str) and category.strip().isdigit()):
@@ -106,12 +117,14 @@ def resolve_category(category: Union[int, str]) -> str:
         if cid not in CATEGORY_LABEL:
             raise ToolError(f"Unknown category id {cid}. Use the list_categories tool.")
         return str(cid)
+    if alias := alias_id(category):
+        return str(alias)
     matches = _CATEGORY_BY_NAME.get(matching.norm(category), [])
     if not matches:
-        # names come in any order and wording ("Handys / Smartphones" for
-        # "Smartphones / Handys"): a category carrying every word is meant
+        # names come in any order ("Handys / Smartphones"), but one word of a
+        # longer label may be about something else
         wanted = matching.tokens(category)
-        matches = [cid for cid, label in CATEGORY_LABEL.items() if wanted and wanted <= matching.tokens(label)]
+        matches = [cid for cid, label in CATEGORY_LABEL.items() if wanted and wanted == matching.tokens(label)]
     if not matches:
         raise ToolError(f"Unknown category '{category}'. {_closest_categories(category)}")
     if len(matches) > 1:

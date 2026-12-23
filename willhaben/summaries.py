@@ -6,6 +6,9 @@ from typing import Optional
 from . import marktplatz, matching
 
 
+CARS_AND_PROPERTY = {"2", "3"}
+
+
 def ad_attributes(ad: dict) -> dict:
     """Flatten willhaben's ``attributes.attribute`` list (a list of
     ``{"name": ..., "values": [...]}``) into a plain ``name -> value`` dict.
@@ -97,6 +100,13 @@ def summarize_ad(ad: dict) -> dict:
     }
 
 
+def without_token_price(hit: dict) -> dict:
+    """Cars and property at 0 or 1 EUR are "price on request"."""
+    if hit["price_amount"] is not None and hit["price_amount"] <= 1:
+        return {**hit, "price_amount": None, "price": "auf Anfrage"}
+    return hit
+
+
 def is_paid(ad: dict) -> bool:
     """The paid ad willhaben puts on top of a car search whatever the filters
     say. If it fits them it turns up again in its own place."""
@@ -122,6 +132,8 @@ def widget(widgets: list[dict], widget_type: str) -> dict:
     return next((w for w in widgets if w.get("type") == widget_type), {})
 
 
+# willhaben's filler for a car without an equipment list
+NO_DETAILS = "Für detailliertere Auskünfte kontaktiere"
 # the price has its own field
 _PRICE_ATTRIBUTES = {"Verkaufspreis", "Kaufpreis"}
 
@@ -144,6 +156,8 @@ def detail_attributes(detail: dict) -> dict:
             items = [p[0] for p in pairs if len(p) == 1]
         if items:
             result[w.get("title") or "Sonstiges"] = items
+    if any(NO_DETAILS in str(i) for i in result.get("Sonstiges") or []):
+        del result["Sonstiges"]
     return {k: v for k, v in result.items() if k not in _PRICE_ATTRIBUTES}
 
 
@@ -151,6 +165,16 @@ def handover_options(attributes: dict) -> list[str]:
     """What the seller offers ("Selbstabholung", "Versand"). Cars and property
     state none."""
     return [h.strip() for h in str(attributes.get("Übergabe") or "").split(",") if h.strip()]
+
+
+def _town(widgets: list[dict], postcode: Optional[str]) -> Optional[str]:
+    """The town of the seller's address, which only some ads show. An agent's
+    office may be elsewhere, so the postcode has to be the ad's."""
+    for address in (str(w.get("address") or "") for w in widgets):
+        match = re.search(r"^(\d{4}) ([^,\n]+)", address, re.M)
+        if match and match[1] == postcode:
+            return match[2].strip()
+    return None
 
 
 def summarize_ad_detail(detail: dict) -> dict:
@@ -172,26 +196,37 @@ def summarize_ad_detail(detail: dict) -> dict:
     title = detail.get("description")
     handover = handover_options(attributes)
     amount = to_float(tms.get("exact_price"))
+    price = title_price.get("formattedPrice") if amount is None else None
+    if tms.get("vertical_id") in CARS_AND_PROPERTY:
+        per_m2 = next((v for v in attributes.values() if str(v).endswith("/m²")), None)
+        if amount is not None and amount <= 1:
+            amount, price = None, "auf Anfrage"
+        elif per_m2 and amount and to_float(re.sub(r"[^\d,]", "", per_m2)) == amount:
+            amount, price = None, per_m2
+        if tms.get("fuel") == "Elektro" and "Verbrauch" in attributes:
+            attributes["Verbrauch"] = str(attributes["Verbrauch"]).replace("l/100km", "kWh/100km")
     return {
         "id": detail.get("adId"),
         "title": title,
         "description": description or None,
         "price_amount": amount,
-        "price": title_price.get("formattedPrice") if amount is None else None,
+        "price": price,
         "status": _unless_active(matching.ad_status(title, detail)[0]),
         "condition": attributes.get("Zustand"),
         "handover": handover or None,
         "seller": "privat" if tms.get("is_private") == "true" else "haendler",
         "seller_name": tms.get("seller_name"),
         "paylivery": detail.get("payliveryEnabled") or None,
-        "location": tms.get("region_level_3"),
+        "location": _town(widgets, tms.get("post_code")),
+        "district": tms.get("region_level_3"),
         "postcode": tms.get("post_code"),
         "state": tms.get("region_level_2"),
         "category": [kv.get("categoryName") for kv in
                      widget(widgets, "CATEGORIES").get("categoryPath", {}).get("categoryEntryList", [])] or None,
         # condition and handover are pulled out above already
         "attributes": {k: v for k, v in attributes.items() if k not in ("Zustand", "Übergabe")} or None,
-        "published": tms.get("publish_date"),
+        # Vienna time, though willhaben writes a Z behind it
+        "published": (tms.get("publish_date") or "")[:16] or None,
         "delivery": title_price.get("deliveryCosts"),
         # the pictures themselves come from get_ad_images; their urls would
         # only cost tokens here

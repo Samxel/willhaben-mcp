@@ -179,6 +179,12 @@ Detail API to get the full text.
 - Marketplace and car ads carry `PRICE/AMOUNT`; **property ads do not**. Their
   numeric price is in `PRICE` (and `RENT/PER_MONTH_LETTINGS` for lettings), with
   `PRICE/SQUARE_METER` alongside it.
+- `PRICE/AMOUNT` of a commercial rent (`ADTYPE_ID` 4) is often per m², in the
+  same field as a total. 0 and 1 EUR mean "on request" for cars and property.
+- A building project gives the price span of its units as
+  `PROJECT/UNIT_PRICE_FROM`/`_TO` or `PROJECT/UNIT_RENT_FROM`/`_TO`.
+- Publishing times end in `Z` but are Vienna time.
+- An unknown brand id in `treeAttributes` is ignored without an error.
 - An inverted price range (`PRICE_FROM` above `PRICE_TO`) makes willhaben drop
   the filter entirely and answer with everything, without an error.
 - What the seller picked for the tree attributes comes with each marketplace hit

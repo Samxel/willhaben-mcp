@@ -265,8 +265,9 @@ async def fetch_full_description(ad_id: Union[str, int]) -> Optional[str]:
     values = by_name.get("DESCRIPTION") or by_name.get("BODY_DYN")
     if not values:
         return None
-    text = re.sub(r"<br\s*/?>", "\n", values[0], flags=re.I)
-    return html.unescape(TAG_RE.sub("", text)).strip()
+    text = re.sub(r"<li[^>]*>", "\n- ", values[0], flags=re.I)
+    text = re.sub(r"<br\s*/?>|</(?:p|div|ul|ol|h\d)>", "\n", text, flags=re.I)
+    return re.sub(r"\s*\n\s*\n\s*", "\n\n", html.unescape(TAG_RE.sub("", text))).strip()
 
 
 TAG_RE = re.compile(r"<[^>]+>")

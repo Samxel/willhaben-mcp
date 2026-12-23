@@ -342,8 +342,8 @@ async def search_willhaben(
     ``category`` or both.
 
     A bare keyword matches the whole ad text and drags in accessories and spare
-    parts, so scope to a category when you can. willhaben ignores punctuation:
-    "???" in a keyword matches nothing, so write "drei fragezeichen".
+    parts, so scope to a category when you can. willhaben ignores punctuation,
+    so write "drei fragezeichen", not "drei ???".
 
     Put the model in ``keyword`` and every spec in ``require``. Sellers write
     "128GB", "128 GB" or leave it out of the title, so ``keyword="iPhone 13",
@@ -380,7 +380,8 @@ async def search_willhaben(
 
     Args:
         keyword: Search words.
-        category: Category id or name; includes its subcategories.
+        category: Category id or name; includes its subcategories. With a name,
+            the result's ``category`` says which one it was taken for.
         condition: "neu", "neuwertig", "generalueberholt", "gebraucht",
             "defekt" or "ausstellungsstueck".
         clothing_size / shoe_size: e.g. "38", "M" or "42"; only with a
@@ -464,11 +465,15 @@ async def search_willhaben(
     if last_48h:
         params["periode"] = 2
 
+    if category is not None and not str(category).strip().isdigit():
+        found_in = marktplatz.CATEGORY_PATH[int(params["ATTRIBUTE_TREE"])]
+    else:
+        found_in = None
     result = await _scan(api.BASE_URL, params, rows=rows, offset=offset, summarize=summaries.summarize_ad,
                          keep=keep, post_filtered=post_filtered)
     if price_stats:
         result["price_stats"] = await _price_stats(api.BASE_URL, params, summaries.summarize_ad, keep)
-    return result
+    return {"category": found_in, **result}
 
 
 MAX_DETAILS = 10
@@ -491,7 +496,8 @@ async def _detail(ad_id: Union[str, int]) -> dict:
 async def get_ad_detail(ad_id: Optional[Union[str, int]] = None,
                         ids: Optional[list[Union[str, int]]] = None) -> dict:
     """One ad in full: the complete description (also when the app
-    API cuts it), condition, attributes, category, location and ``image_count``.
+    API cuts it), condition, attributes, category, ``district`` (the town only
+    where the ad shows an address) and ``image_count``.
     To compare several, pass up to 10 ``ids`` instead; they come back as
     ``{count, ads, failed}``.
 
@@ -695,11 +701,12 @@ async def list_categories(
     limit = _limit(limit)
     if query:
         q = matching.norm(query)
-        ids = [cid for cid, lab in marktplatz.CATEGORY_LABEL.items() if q in matching.norm(lab)]
+        alias = marktplatz.alias_id(query)
+        ids = [cid for cid, lab in marktplatz.CATEGORY_LABEL.items() if q in matching.norm(lab) or cid == alias]
     else:
         ids = marktplatz.CATEGORY_CHILDREN.get(parent_id, [])
 
-    ids.sort(key=lambda i: marktplatz.CATEGORY_PATH[i])
+    ids.sort(key=lambda i: (bool(query) and i != alias, marktplatz.CATEGORY_PATH[i]))
     results = [
         {
             "id": cid,
@@ -742,17 +749,24 @@ async def _brands(category_id: str, term: str) -> Optional[list[dict]]:
     return brands
 
 
+NO_BRANDS = ("This category has no brand filter. Its subcategories may have one or be the brands themselves "
+             "(list_categories with parent_id); otherwise put the brand in 'keyword'.")
+
+
 async def _resolve_brand(brand: Union[int, str], category_id: Optional[str]) -> str:
     """A brand given as id or name to its treeAttributes id."""
     name = str(brand).strip()
-    if name.isdigit():
+    if name.isdigit() and category_id is None:
         return name
     if category_id is None:
         raise ToolError("To filter by brand name, also pass 'category' (or use a brand id).")
-    brands = await _brands(category_id, name)
+    brands = await _brands(category_id, "" if name.isdigit() else name)
     if brands is None:
-        raise ToolError("This category has no brand filter. Try a more specific subcategory, "
-                        "or put the brand in 'keyword'.")
+        raise ToolError(NO_BRANDS)
+    if name.isdigit():
+        if name not in {str(b["id"]) for b in brands}:  # willhaben would ignore it
+            raise ToolError(f"No brand {name} in this category. Use search_brands, or pass the brand's name.")
+        return name
     exact = [b for b in brands if matching.norm(b["label"]) == matching.norm(name)]
     if len(exact or brands) != 1:
         close = ", ".join(f"{b['label']} ({b['id']})" for b in brands[:10])
@@ -780,7 +794,7 @@ async def search_brands(
     limit = _limit(limit)
     brands = await _brands(marktplatz.resolve_category(category), term)
     if brands is None:
-        return {"count": 0, "brands": [], "note": "This category has no brand filter. Try a more specific subcategory."}
+        return {"count": 0, "brands": [], "note": NO_BRANDS}
     return {"count": len(brands), "returned": min(len(brands), limit), "brands": brands[:limit]}
 
 
@@ -800,7 +814,9 @@ async def get_category_filters(category: Union[int, str]) -> dict:
                     "filters": {name: {label: hits for label, (_, hits) in values.items()}
                                 for name, values in options.items()}}
     if not options:
-        result["note"] = "No filters of its own. Try a subcategory, or put the spec in 'require'."
+        result["note"] = ("No filters of its own. " + (
+            "Try a subcategory, or put" if marktplatz.CATEGORY_CHILDREN.get(int(catid)) else "Put")
+            + " the spec in 'require'.")
     return result
 
 
@@ -867,9 +883,11 @@ async def search_autos(
         dealer: "Händler" or "Privat".
         equipment: e.g. "Sitzheizung vorne", "Anhängerkupplung".
         price_from / price_to: EUR.
-        year_from / year_to: First registration.
+        year_from / year_to: First registration. New cars without one pass, so
+            add condition="Gebrauchtwagen" for used ones.
         mileage_from / mileage_to: Kilometres.
-        power_from / power_to: kW, not PS (150 PS is 110 kW).
+        power_from / power_to: kW, not PS (150 PS is 110 kW). Electric cars are
+            often listed with their much lower continuous power.
         warranty / condition_report: Only cars with a warranty / a current
             "Pickerl" (§57a).
         last_48h: Only ads from the last two days.
@@ -1003,7 +1021,9 @@ async def search_immobilien(
     Hits carry ``price_amount`` and ``price_per_m2`` next to
     ``living_area_m2``, ``rooms``, ``floor`` and ``outdoor``. Only plots have
     ``plot_area_m2`` here (a house's is in ``get_ad_detail``) and ``ownership``:
-    "Pacht" is a lease, its price a rent.
+    "Pacht" is a lease, its price a rent. A building project has the price of
+    its cheapest and dearest unit (``price_amount``, ``price_amount_to``) and
+    ``offer`` (rent or sale).
 
     ``exclude``, ``require``, ``hide_reserved`` and ``price_stats`` work as in
     ``search_willhaben``. ``exclude`` reads titles only, and few of them say

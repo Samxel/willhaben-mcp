@@ -75,7 +75,9 @@ def has_term(words: set, term: set) -> bool:
     every "Prozessor" and "provisionsfrei" and be useless for separating an
     iPhone 13 from an iPhone 13 Pro. One with a number only matches in full, or
     "8gb" would be found in "128gb"."""
-    return all(t in words or (not t[0].isdigit() and any(w.endswith(t) for w in words)) for t in term)
+    # "un" turns the meaning round: "befristet" must not catch "unbefristet"
+    return all(t in words or (not t[0].isdigit() and any(w.endswith(t) and w != "un" + t for w in words))
+               for t in term)
 
 
 # willhaben has no reserved/sold flag in the API -- sellers write it into the
@@ -91,11 +93,12 @@ def _marker_re(words: str) -> re.Pattern:
         # bracketed or leading, in any case ...
         rf"(?i:(?:^\s*|[(\[*/|-]\s*)(?:{words})\b{_TALK}|\b(?:{words})\s*[)\]*])"
         # ... or shouted anywhere in the title
-        rf"|(?<!NICHT )\b(?:{words.upper()})\b(?i:{_TALK})"
+        rf"|(?<!NICHT )(?<!UND )(?<!ZU )\b(?:{words.upper()})\b(?i:{_TALK})"
     )
 
 
-_RESERVED_RE = _marker_re("reserviert|reserved|vergeben")
+_RESERVED_RE = re.compile(_marker_re("reserviert|reserved|vergeben").pattern
+                          + r"|(?i:(?<!nicht )(?<!nichts )\b(?:reserviert|reserved)[\s!.]*$)")
 _SOLD_RE = _marker_re("verkauft|sold|abgeholt")
 
 

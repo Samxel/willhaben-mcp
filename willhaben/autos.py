@@ -32,9 +32,19 @@ def _load_auto_data() -> dict:
 
 _AUTO = _load_auto_data()
 CAR_MAKES: dict[int, str] = {int(k): v for k, v in _AUTO.get("makes", {}).items()}
+# willhaben keeps old ids under the same name that no car uses any more
+_LIVE_MAKES = {"Cupra": 10026, "Genesis": 10039, "Sonstige": 9999}
+CAR_MAKES = {i: name for i, name in CAR_MAKES.items() if _LIVE_MAKES.get(name, i) == i}
+MAKE_ALIASES = {"volkswagen": "VW", "mercedes": "Mercedes-Benz"}
+
+
+def make_key(name: str) -> str:
+    return matching.norm(name).replace("-", "")
+
+
 _CAR_MAKE_BY_NAME: dict[str, list[int]] = {}
 for _mid, _mlabel in CAR_MAKES.items():
-    _CAR_MAKE_BY_NAME.setdefault(matching.norm(_mlabel), []).append(_mid)
+    _CAR_MAKE_BY_NAME.setdefault(make_key(_mlabel), []).append(_mid)
 
 
 def resolve_make(make: Union[int, str]) -> str:
@@ -44,7 +54,8 @@ def resolve_make(make: Union[int, str]) -> str:
         if mid not in CAR_MAKES:
             raise ToolError(f"Unknown make id {mid}. Use list_car_makes.")
         return str(mid)
-    matches = _CAR_MAKE_BY_NAME.get(matching.norm(make), [])
+    key = make_key(make)
+    matches = _CAR_MAKE_BY_NAME.get(make_key(MAKE_ALIASES.get(key, key)), [])
     if not matches:
         raise ToolError(f"Unknown make '{make}'. Use list_car_makes.")
     if len(matches) > 1:

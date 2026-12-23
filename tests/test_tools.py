@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from samples import ad, car, detail, flat, search
+from samples import ad, car, detail, flat, page_of, search
 
 pytestmark = pytest.mark.anyio
 
@@ -15,10 +15,7 @@ DETAIL = "/atdetail/v1/"
 
 def paged(ads):
     """A search endpoint that serves `ads` by the request's offset and rows."""
-    def respond(request):
-        offset, rows = int(request.url.params["offset"]), int(request.url.params["rows"])
-        return search(ads[offset:offset + rows], rows_found=len(ads))
-    return respond
+    return lambda request: page_of(ads, request)
 
 
 async def test_search_summarizes_hits(wh, call):
@@ -72,7 +69,52 @@ async def test_detail_recovers_a_truncated_description(wh, call):
     wh.on("www.willhaben.at", "/iad/object", httpx.Response(200, text=page))
     result = await call("get_ad_detail", ad_id="7")
     assert result["description"].startswith("y" * 900) and result["description"].endswith("Ende")
-    assert (result["ships"], result["pickup_only"]) == (True, False)
+    assert result["handover"] == ["Selbstabholung", "Versand"] and "status" not in result
+
+
+async def test_detail_gathers_the_figures_of_cars_and_property(wh, call):
+    wh.on("publicapi.willhaben.at", DETAIL, detail(7, "Wohnung", widgets=[
+        {"type": "TITLE_WITH_ATTRIBUTES", "attributes": [
+            {"name": "Kaufpreis", "value": "€ 150"}, {"name": "Wohnfläche", "value": "90 m²"}]},
+        {"type": "LIST_TWO_COLUMNS", "title": "Freiflächen", "rows": [{"columns": ["Balkon 12 m²", "Garten"]}]},
+        {"type": "KEY_VALUE_PAIRS_LIST", "keyValuePairsList": [
+            {"name": "Mietpreis/m² (von willhaben berechnet)", "value": "€ 17,78"}, {"name": "Befristung", "value": "5"}]},
+        {"type": "LIST_ONE_COLUMN", "title": "", "rows": [{"columns": ["Maklerprovision: keine"]}]}]))
+    assert (await call("get_ad_detail", ad_id="7"))["attributes"] == {
+        "Wohnfläche": "90 m²", "Freiflächen": ["Balkon 12 m²", "Garten"], "Mietpreis/m²": "€ 17,78",
+        "Befristung": "5", "Maklerprovision": "keine"}
+
+
+@pytest.mark.parametrize("filters", [{}, {"exclude": ["pro"]}])
+async def test_paging_from_any_offset_neither_repeats_nor_skips(wh, call, filters):
+    ads = [ad(i, "iPhone 13 Pro" if filters and i % 3 == 0 else "iPhone 13") for i in range(130)]
+    wh.on("ad-search.willhaben.at", SEARCH, paged(ads))
+    seen, offset = [], 0
+    while offset is not None:
+        page = await call("search_willhaben", keyword="iPhone 13", rows=[7, 4, 50][len(seen) % 3], offset=offset, **filters)
+        seen += [int(h["id"]) for h in page["results"]]
+        offset = page.get("next_offset")
+    assert seen == [i for i in range(130) if not filters or i % 3]
+
+
+async def test_an_offset_past_the_end_stops_the_paging(wh, call):
+    wh.on("ad-search.willhaben.at", SEARCH, paged([ad(i, "iPhone 13") for i in range(5)]))
+    page = await call("search_willhaben", keyword="iPhone 13", offset=60)
+    assert not page["results"] and not page["has_more"]
+
+
+async def test_descriptions_of_hits_are_excerpts_without_the_title(wh, call):
+    wh.on("ad-search.willhaben.at", SEARCH, search([ad(1, "iPhone 13", body="iPhone 13 - " + "wie neu " * 40 + "256GB")]))
+    hit = (await call("search_willhaben", keyword="iPhone 13", require=["256gb"]))["results"][0]
+    assert hit["description"].startswith("wie neu") and len(hit["description"]) <= 161
+
+
+async def test_a_plot_has_no_living_area_and_says_when_it_is_a_lease(wh, call):
+    wh.on("ad-search.willhaben.at", IMMO, search([ad(1, "Pachtgrund", price=500, PLOT__AREA=522, ESTATE_SIZE=522,
+                                                      OWNAGETYPE="Pacht", PRICE__SQUARE_METER="0.001")]))
+    hit = (await call("search_immobilien", property_type="Grundstücke"))["results"][0]
+    assert (hit["plot_area_m2"], hit["ownership"]) == (522.0, "Pacht")
+    assert "living_area_m2" not in hit and "price_per_m2" not in hit
 
 
 async def test_images_come_back_as_image_content(wh):

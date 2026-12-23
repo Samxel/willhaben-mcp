@@ -52,6 +52,28 @@ async def test_cars_and_property(call):
     assert models["count"] > 10
 
 
+async def test_pages_do_not_overlap(call):
+    args = {"keyword": "RTX 3070", "exclude": ["ti", "laptop"], "sort_by": "price_desc", "rows": 7}
+    first = await call("search_willhaben", **args)
+    second = await call("search_willhaben", **args, offset=first["next_offset"])
+    assert not {h["id"] for h in first["results"]} & {h["id"] for h in second["results"]}
+    assert second["results"]
+
+
+async def test_no_paid_ad_among_private_cars(call):
+    cars = await call("search_autos", make="Škoda", model="Octavia", dealer="Privat", sort_by="price_asc", rows=10)
+    assert [c["seller"] for c in cars["results"]] == ["privat"] * 10
+    prices = [c["price_amount"] for c in cars["results"]]
+    assert prices == sorted(prices)
+
+
+async def test_car_and_flat_details_carry_the_key_figures(call):
+    car = (await call("search_autos", make="VW", rows=1))["results"][0]
+    assert "Kilometerstand" in (await call("get_ad_detail", ad_id=car["id"]))["attributes"]
+    flat = (await call("search_immobilien", property_type="Wohnung mieten", area="wien", rows=1))["results"][0]
+    assert "Wohnfläche" in (await call("get_ad_detail", ad_id=flat["id"]))["attributes"]
+
+
 async def test_brand_lookup(call):
     brands = await call("search_brands", category=2722, term="")
     assert "count" in brands
@@ -66,7 +88,7 @@ async def test_category_filters_and_handover_narrow_a_search(call):
     assert 0 < narrowed["rows_found"] < everything["rows_found"]
     assert all(hit["ships"] for hit in narrowed["results"])
     detail = await call("get_ad_detail", ad_id=narrowed["results"][0]["id"])
-    assert detail["ships"] and detail["attributes"]["Speicherkapazität"] == "128 GB"
+    assert "Versand" in detail["handover"] and detail["attributes"]["Speicherkapazität"] == "128 GB"
 
 
 @pytest.mark.parametrize("category, size", [("Damenmode", {"clothing_size": "38"}), ("Damenmode", {"shoe_size": "38"}),

@@ -287,8 +287,8 @@ weil willhaben kW speichert, Anzeigen und Käufer aber in PS reden.
 
 willhaben setzt bei einer Markensuche eine bezahlte Händleranzeige an die
 Spitze, egal was die Filter sagen (ein Auto um 48.000 € in einer Suche „bis
-15.000 €“). Treffer außerhalb der angefragten Bereiche fallen weg und werden in
-`dropped_off_filter` gezählt. Die Filter- und Markendaten liegen in
+15.000 €“). Sie wird weggelassen; passt sie zu den Filtern, taucht sie an ihrem
+eigenen Platz wieder auf. Die Filter- und Markendaten liegen in
 `willhaben/data/auto-motor/filters.json`.
 
 **`list_car_makes(query, limit=60)`**
@@ -322,13 +322,15 @@ und die Art der Immobilie); alles andere ist optional.
   Treffer geprüft. Eine Wiener Postleitzahl grenzt die Suche zusätzlich schon
   bei willhaben auf ihren Bezirk ein; eine außerhalb Wiens kombinierst du am
   besten mit `area` oder `district`
-- Region und Bezirk, `exclude`, `require`, `hide_reserved` und `price_stats` von oben (z. B.
-  `exclude=["befristet"]`), letzte 48 Stunden, Sortierung, Blättern
+- Region und Bezirk, `exclude`, `require`, `hide_reserved` und `price_stats` von oben
+  (`exclude` liest nur Titel, `Befristung` und Provision stehen in
+  `get_ad_detail`), letzte 48 Stunden, Sortierung, Blättern
 
 Filter, die zum gewählten Typ nicht passen, ignoriert willhaben; ein
 vertauschter Bereich wird hier abgelehnt, statt still wegzufallen. Die
 Ergebnisse bringen den numerischen `price_amount` und `price_per_m2` neben
-`living_area_m2`, `plot_area_m2`, `rooms`, `floor`, `district` und `address`.
+`living_area_m2`, `rooms`, `floor` und `outdoor`, Grundstücke `plot_area_m2` und
+`ownership` („Pacht“ heißt, der Preis ist ein Pachtzins).
 Die Typ- und Filterdaten liegen in `willhaben/data/immobilien/filters.json`.
 
 **`list_immobilien_types()`**
@@ -352,8 +354,9 @@ auch bis zu 10 `ids`, um mehrere in einem Aufruf zu vergleichen; sie kommen als
 landet in `failed`, statt den Rest scheitern zu lassen.
 
 Marktplatz-Anzeigen sagen auch, wie ein Artikel übergeben wird: `handover`
-(„Selbstabholung“, „Versand“) mit `ships` / `pickup_only` daneben. PayLivery in
-der Suche ist eine Zahlungsart und sagt nichts über den Versand.
+(„Selbstabholung“, „Versand“). Autos bringen Kilometerstand, Erstzulassung,
+Farbe und Ausstattung mit, Immobilien Flächen, Betriebskosten, Provision und
+Energiewerte. PayLivery in der Suche ist eine Zahlungsart und sagt nichts über den Versand.
 
 **`get_ad_images(ad_id, max_images=4, offset=0, detail="low")`**
 

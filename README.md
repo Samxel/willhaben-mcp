@@ -271,9 +271,8 @@ include year, mileage, fuel and transmission. Power comes as both `power_kw`
 and `power_ps`, since willhaben stores kW while ads and buyers talk in PS.
 
 willhaben tops a make search with a paid dealer listing whatever the filters
-say (a 48k car in an "up to 15k" search). Hits outside the requested ranges are
-dropped and counted in `dropped_off_filter`. The
-filter and make data ships in `willhaben/data/auto-motor/filters.json`.
+say (a 48k car in an "up to 15k" search). It is left out; if it fits the
+filters, it comes up again in its own place. The filter and make data ships in `willhaben/data/auto-motor/filters.json`.
 
 **`list_car_makes(query, limit=60)`**
 
@@ -303,12 +302,14 @@ property); everything else is optional.
   hit. A Vienna postcode also narrows the search to its district at willhaben;
   pair one outside Vienna with `area` or `district`
 - region and district, `exclude`, `require`, `hide_reserved` and `price_stats` from above
-  (e.g. `exclude=["befristet"]`), last 48h, sorting, paging
+  (`exclude` reads titles only, so check `Befristung` and fees in
+  `get_ad_detail`), last 48h, sorting, paging
 
 Filters that don't apply to the chosen type are ignored by willhaben; an
 inverted range is rejected here rather than silently dropped. Results carry the
-numeric `price_amount` and `price_per_m2` next to `living_area_m2`,
-`plot_area_m2`, `rooms`, `floor`, `district` and `address`. The type and filter
+numeric `price_amount` and `price_per_m2` next to `living_area_m2`, `rooms`,
+`floor` and `outdoor`, plots their `plot_area_m2` and `ownership` ("Pacht" is a
+lease). The type and filter
 data ships in `willhaben/data/immobilien/filters.json`.
 
 **`list_immobilien_types()`**
@@ -331,7 +332,8 @@ come back as `{count, ads, failed}`, and an ad that is gone lands in `failed`
 instead of failing the rest.
 
 Marketplace ads say how the item changes hands: `handover`
-("Selbstabholung", "Versand") with `ships` / `pickup_only` alongside it.
+("Selbstabholung", "Versand"). Cars bring mileage, first registration, colour
+and equipment, property its areas, running costs, fees and energy rating.
 PayLivery in the search is a payment method and says nothing about shipping.
 
 **`get_ad_images(ad_id, max_images=4, offset=0, detail="low")`**

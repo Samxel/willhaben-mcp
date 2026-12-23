@@ -37,7 +37,7 @@ def car(ad_id, title, *, price, make="BMW", model="3er-Reihe", year=2015, mileag
 def flat(ad_id, title, *, price, living=66, rooms=2, **extra):
     return ad(ad_id, title, price=price, seo=f"immobilien/d/mietwohnungen/x-{ad_id}/",
               ESTATE_SIZE__LIVING_AREA=living, NUMBER_OF_ROOMS=rooms, PROPERTY_TYPE="Wohnung",
-              FLOOR=4, DISTRICT="Wien", ADDRESS="Leystraße", **extra)
+              FLOOR=4, **extra)
 
 
 def search(ads, *, rows_found=None):
@@ -45,8 +45,16 @@ def search(ads, *, rows_found=None):
             "advertSummaryList": {"advertSummary": ads}}
 
 
+def page_of(ads, request):
+    """What willhaben answers a paged request with: it rounds the offset to a
+    whole page of ``rows``."""
+    offset, rows = int(request.url.params["offset"]), int(request.url.params["rows"])
+    start = round(offset / rows) * rows
+    return search(ads[start:start + rows], rows_found=len(ads))
+
+
 def detail(ad_id, title, *, description="Funktioniert einwandfrei.", price=150, handover="Selbstabholung, Versand",
-           private=True, seller_id="23628265", seller_name="AG", images=2):
+           private=True, seller_id="23628265", seller_name="AG", images=2, widgets=()):
     return {
         "adId": str(ad_id),
         "description": title,
@@ -69,6 +77,7 @@ def detail(ad_id, title, *, description="Funktioniert einwandfrei.", price=150, 
                 {"name": "Zustand", "value": "Gebraucht"}, {"name": "Übergabe", "value": handover}]},
             {"type": "CATEGORIES", "categoryPath": {"categoryEntryList": [
                 {"categoryName": "Smartphones / Telefonie"}, {"categoryName": "Smartphones / Handys"}]}},
+            *widgets,
         ],
     }
 

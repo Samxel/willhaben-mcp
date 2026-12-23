@@ -26,7 +26,7 @@ GET https://ad-search.willhaben.at/restapi/v2/search/atz/seo/kaufen-und-verkaufe
 |---|---|---|
 | `keyword` | string | search term (optional if `ATTRIBUTE_TREE` is given) |
 | `rows` | int | results per page |
-| `offset` | int | pagination offset |
+| `offset` | int | pagination offset, rounded to a whole page of `rows` (`rows=50&offset=10` is page 1 again) |
 | `sort` | int | see [Sort](#sort) |
 | `sfId` | string (UUID) | session id, rotate per search |
 | `isLog` | string | `"true"` |
@@ -44,7 +44,7 @@ GET https://ad-search.willhaben.at/restapi/v2/search/atz/seo/kaufen-und-verkaufe
 | Key | Value |
 |---|---|
 | actuality | 1 |
-| nearest | 2 |
+| nearest | 2 (same order as actuality without a location) |
 | price_asc | 3 |
 | price_desc | 4 |
 | relevance | 5 |

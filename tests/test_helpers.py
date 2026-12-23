@@ -37,6 +37,7 @@ def test_exclude_matches_words_and_compound_tails_but_not_prefixes():
     assert has("pro", "iPhone 13 Pro") and has("pro", "iPhone13Pro")
     assert not has("pro", "Intel Prozessor")
     assert has("kabel", "USB Ladekabel")
+    assert not has("befristet", "Wohnung unbefristet")
 
 
 @pytest.mark.parametrize("title, status", [
@@ -44,7 +45,10 @@ def test_exclude_matches_words_and_compound_tails_but_not_prefixes():
     ("*RESERVIERT* iPhone 13", "reserved"),
     ("iPhone 13 - verkauft", "sold"),
     ("Artikel werden nicht reserviert", "active"),
+    ("Playmobil 4133 (OVP) reserviert", "reserved"),
     ("Verkauft wird ein Sofa", "active"),
+    ("Programmheft VERRATEN UND VERKAUFT", "active"),
+    ("KATZENBABYS ZU VERGEBEN", "active"),
     ("VERKAUFT WIRD EIN SOFA", "active"),
     ("Wird NICHT RESERVIERT", "active"),
     ("Kasten - abgeholt werden muss er in Wien", "active"),

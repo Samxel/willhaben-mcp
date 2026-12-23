@@ -42,13 +42,13 @@ get_ad_images (the photos themselves) or get_ad_seller (who sells it).
 Shared parameters: area is an Austrian state (wien, niederoesterreich, ...); \
 district narrows it to Bezirke, by name ("Graz", "Innsbruck-Land", "Neubau") \
 or Vienna postcode ("1070"). \
-sort_by is actuality (default), price_asc, price_desc, nearest or relevance. \
+sort_by is actuality (default), price_asc, price_desc or relevance. \
 rows is at most 50; page on with the next_offset a result returns, has_more \
 says whether anything is left.
 
 status is "active", "reserved" or "sold". willhaben always reports an ad as \
-active, so this is read from the seller's marker in the title. Search hits \
-carry it only when it is not "active".
+active, so this is read from the seller's marker in the title, and only sent \
+when it is not "active".
 
 Fields without a value are left out of results. Every hit and ad has a url: \
 whenever you name an ad to the user, give its link.
@@ -238,35 +238,45 @@ def _keeper(keyword: Optional[str], *, title_only: bool, require, exclude, hide_
 async def _scan(url: str, params: dict, *, rows: int, offset: int, summarize, keep,
                 post_filtered: bool) -> dict:
     """Page through a willhaben search from ``offset`` until ``rows`` hits pass
-    ``keep``. Without a filter one page of ``rows`` is all it takes; with one,
-    full pages are pulled until enough pass or FILTER_MAX_SCAN ads were looked
-    at. ``summarize`` turns a raw advert into a hit."""
+    ``keep`` or FILTER_MAX_SCAN ads were looked at. ``summarize`` turns a raw
+    advert into a hit."""
     headers = api.search_headers()
     results: list = []
     cursor, rows_found = offset, None
+    # willhaben rounds an offset to a whole page, so ask for whole pages and
+    # skip into the first one
+    size = MAX_ROWS if post_filtered or offset % rows else rows
     while True:
-        params["rows"] = MAX_ROWS if post_filtered else rows
-        params["offset"] = cursor
+        start = cursor // size * size
+        params["rows"], params["offset"] = size, start
         logger.debug("Requesting: '%s'\nWith parameters: %s", url, params)
-        data = (await api.get(url, params=params, headers=headers)).json()
+        try:
+            data = (await api.get(url, params=params, headers=headers)).json()
+        except httpx.HTTPStatusError as exc:
+            if start and exc.response.status_code == 400:
+                raise ToolError(f"willhaben does not page as far as offset {start}; narrow the search instead.") from exc
+            raise
         rows_found = data.get("rowsFound")
-        ads = data.get("advertSummaryList", {}).get("advertSummary", [])
-        for summary in map(summarize, ads):
+        page = data.get("advertSummaryList", {}).get("advertSummary", [])
+        ads = page[cursor - start:]
+        for raw in ads:
             cursor += 1
+            if summaries.is_paid(raw):
+                continue
+            summary = summarize(raw)
             if not keep(summary):
                 continue
-            results.append(summary)
+            results.append(summaries.shorten(summary))
             if len(results) >= rows:
                 break
-        scanned = cursor - offset
-        if not post_filtered or len(results) >= rows or not ads:
-            break
-        if scanned >= FILTER_MAX_SCAN:
+        if len(results) >= rows or len(page) < size or cursor - offset >= FILTER_MAX_SCAN:
             break
         if rows_found is not None and cursor >= rows_found:
             break
 
-    result = {**_pagination(rows_found, cursor, len(results)), "results": results}
+    # past the last ad there is no next page, whatever the count says
+    end = cursor if ads else rows_found
+    result = {**_pagination(rows_found, end or 0, len(results)), "results": results}
     if post_filtered:
         result["scanned"] = cursor - offset
     return result
@@ -287,7 +297,7 @@ async def _price_stats(url: str, params: dict, summarize, keep) -> dict:
 
     pages = await asyncio.gather(*(page(n) for n in range(STATS_PAGES)))
     # an ad posted in between shifts the pages, so one can turn up twice
-    hits = {ad.get("id"): summarize(ad) for ads in pages for ad in ads}
+    hits = {ad.get("id"): summarize(ad) for ads in pages for ad in ads if not summaries.is_paid(ad)}
     # 0 and 1 EUR stand for "make an offer"
     prices = sorted(h["price_amount"] for h in hits.values() if (h["price_amount"] or 0) > 1 and keep(h))
     stats: dict = {"ads_checked": len(hits), "priced": len(prices)}
@@ -337,10 +347,11 @@ async def search_willhaben(
 
     Put the model in ``keyword`` and every spec in ``require``. Sellers write
     "128GB", "128 GB" or leave it out of the title, so ``keyword="iPhone 13",
-    require=["128gb"]`` finds what ``keyword="iPhone 13 128 GB"`` misses.
+    require=["128gb"]`` finds what ``keyword="iPhone 13 128 GB"`` misses. For
+    one exact model add ``title_only``, or ads that only mention it slip in.
 
     These filters run here, paging on until ``rows`` matches turn up or 250 ads
-    were scanned (``scanned``):
+    were scanned (``scanned``); ``rows_found`` is the count before them:
     - ``title_only``: every keyword word must be in the title.
     - ``require``: every term must be in the title or description; a number
       with its unit matches however it is spelled.
@@ -357,8 +368,12 @@ async def search_willhaben(
 
     For what something goes for used, set ``price_stats`` rather than reading
     many hits: ``median`` and the middle half (``p25`` to ``p75``) of the
-    asking prices among the newest 300 ads. It counts what the filters let
-    through, so keep accessories and other models out first.
+    asking prices among the newest 300 ads. ``priced`` of the ``ads_checked``
+    passed the filters, so keep accessories and other models out first.
+
+    Descriptions are cut short here, ``get_ad_detail`` has them in full.
+    Sizes and colours are what the seller ticked; the title or the photos may
+    say otherwise.
 
     Hits carry ``condition`` and ``ships`` where the seller stated them, so
     neither needs ``get_ad_detail``.
@@ -480,8 +495,10 @@ async def get_ad_detail(ad_id: Optional[Union[str, int]] = None,
     To compare several, pass up to 10 ``ids`` instead; they come back as
     ``{count, ads, failed}``.
 
-    ``handover`` says how an item changes hands ("Selbstabholung", "Versand"),
-    with ``ships`` and ``pickup_only``.
+    ``handover`` says how an item changes hands ("Selbstabholung", "Versand").
+    Cars carry mileage, first registration, colour, drive and equipment;
+    property its areas, running costs, fees, "Befristung" (years) and energy
+    rating, all under ``attributes``.
 
     Args:
         ad_id: The ad id from a search.
@@ -830,9 +847,7 @@ async def search_autos(
     as a chassis code ("E39") on top of make and model.
 
     Hits name ``make`` and ``model`` and give power as ``power_kw`` and
-    ``power_ps``. willhaben tops a make search with a paid listing whatever the
-    filters say; hits outside the requested ranges are dropped and counted in
-    ``dropped_off_filter``.
+    ``power_ps``. Colour, drive and equipment are only in ``get_ad_detail``.
 
     ``exclude``, ``require``, ``hide_reserved`` and ``price_stats`` work as in
     ``search_willhaben`` and page on until ``rows`` cars pass, e.g.
@@ -909,26 +924,10 @@ async def search_autos(
     if areas:
         params["areaId"] = areas
 
-    # willhaben puts a paid dealer listing on top of a make search whatever the
-    # filters say (a 48k car for "up to 15k"); drop anything outside them
-    bounds = [("price_amount", price_from, price_to), ("year", year_from, year_to),
-              ("mileage_km", mileage_from, mileage_to), ("power_kw", power_from, power_to)]
-    dropped = 0
-
-    def in_bounds(car: dict) -> bool:
-        nonlocal dropped
-        ok = all(car.get(field) is None
-                 or ((low is None or car[field] >= low) and (high is None or car[field] <= high))
-                 for field, low, high in bounds)
-        dropped += not ok
-        return ok
-
     keep, post_filtered = _keeper(keyword, title_only=False, require=require, exclude=exclude,
-                                  hide_reserved=hide_reserved, extra=in_bounds)
+                                  hide_reserved=hide_reserved)
     result = await _scan(autos.AUTO_RESULTS_URL, params, rows=rows, offset=offset,
                          summarize=autos.summarize_car, keep=keep, post_filtered=post_filtered)
-    if dropped:
-        result["dropped_off_filter"] = dropped
     if price_stats:
         result["price_stats"] = await _price_stats(autos.AUTO_RESULTS_URL, params, autos.summarize_car, keep)
     return result
@@ -945,7 +944,8 @@ async def list_car_makes(query: Optional[str] = None, limit: int = 60) -> dict:
     limit = _limit(limit)
     if query:
         q = matching.norm(query)
-        ids = [i for i, name in autos.CAR_MAKES.items() if q in matching.norm(name)]
+        alias = autos.MAKE_ALIASES.get(autos.make_key(query))
+        ids = [i for i, name in autos.CAR_MAKES.items() if q in matching.norm(name) or name == alias]
     else:
         ids = list(autos.CAR_MAKES)
     ids.sort(key=lambda i: autos.CAR_MAKES[i].lower())
@@ -1001,11 +1001,13 @@ async def search_immobilien(
     not fit the type are ignored by willhaben.
 
     Hits carry ``price_amount`` and ``price_per_m2`` next to
-    ``living_area_m2``, ``plot_area_m2``, ``rooms``, ``floor``, ``district`` and
-    ``address``.
+    ``living_area_m2``, ``rooms``, ``floor`` and ``outdoor``. Only plots have
+    ``plot_area_m2`` here (a house's is in ``get_ad_detail``) and ``ownership``:
+    "Pacht" is a lease, its price a rent.
 
     ``exclude``, ``require``, ``hide_reserved`` and ``price_stats`` work as in
-    ``search_willhaben``, e.g. ``exclude=["befristet", "provision"]``.
+    ``search_willhaben``. ``exclude`` reads titles only, and few of them say
+    that a lease is fixed-term or a fee is due: ``get_ad_detail`` does.
 
     Args:
         property_type: Id or name from ``list_immobilien_types``, e.g.
@@ -1079,6 +1081,8 @@ async def search_immobilien(
     post_filtered = post_filtered or bool(wanted_codes)
     result = await _scan(url, params, rows=rows, offset=offset, summarize=immobilien.summarize_immo,
                          keep=keep, post_filtered=post_filtered)
+    if wanted_codes and not areas and not result["results"]:
+        result["note"] = "No hit with this postcode among the ads scanned; add its 'district' or 'area'."
     if price_stats:
         result["price_stats"] = await _price_stats(url, params, immobilien.summarize_immo, keep)
     return {"property_type": immobilien.IMMO_TYPES.get(int(catid)), **result}

@@ -97,16 +97,54 @@ def summarize_ad(ad: dict) -> dict:
     }
 
 
+def is_paid(ad: dict) -> bool:
+    """The paid ad willhaben puts on top of a car search whatever the filters
+    say. If it fits them it turns up again in its own place."""
+    return ad_attributes(ad).get("REFERER") == "pp"
+
+
+EXCERPT = 160
+
+
+def shorten(hit: dict) -> dict:
+    """A search hit with its description cut to an excerpt, without the title
+    many ads repeat at the start."""
+    text, title = " ".join((hit.get("description") or "").split()), hit.get("title") or ""
+    if title and text.startswith(title):
+        text = text[len(title):].lstrip(" .,:;!-–|")
+    if len(text) > EXCERPT:
+        text = text[:EXCERPT].rsplit(" ", 1)[0] + "…"
+    return {**hit, "description": text or None}
+
+
 def widget(widgets: list[dict], widget_type: str) -> dict:
     """Return the first detail widget of the given type, or an empty dict."""
     return next((w for w in widgets if w.get("type") == widget_type), {})
 
 
+# the price has its own field
+_PRICE_ATTRIBUTES = {"Verkaufspreis", "Kaufpreis"}
+
+
 def detail_attributes(detail: dict) -> dict:
     """The detail's itemised ``name -> value`` attributes ("Übergabe",
-    "Zustand", ...), which live in the KEY_VALUE_PAIRS_LIST widget."""
-    pairs = widget(detail.get("widgets", []), "KEY_VALUE_PAIRS_LIST").get("keyValuePairsList", [])
-    return {kv.get("name"): kv.get("value") for kv in pairs}
+    "Zustand", ...). Cars and property spread them over several widgets: head
+    line figures, key-value lists, "name: value" lines and titled lists such as
+    "Ausstattung"."""
+    result: dict = {}
+    for w in detail.get("widgets", []):
+        for kv in (w.get("attributes") if w.get("type") == "TITLE_WITH_ATTRIBUTES" else w.get("keyValuePairsList")) or []:
+            result[str(kv.get("name")).replace(" (von willhaben berechnet)", "")] = kv.get("value")
+        if w.get("type") not in ("LIST_ONE_COLUMN", "LIST_TWO_COLUMNS"):
+            continue
+        items = [str(c) for row in w.get("rows") or [] for c in row.get("columns") or [] if c]
+        if w["type"] == "LIST_ONE_COLUMN":
+            pairs = [item.split(": ", 1) for item in items]
+            result.update(p for p in pairs if len(p) == 2)
+            items = [p[0] for p in pairs if len(p) == 1]
+        if items:
+            result[w.get("title") or "Sonstiges"] = items
+    return {k: v for k, v in result.items() if k not in _PRICE_ATTRIBUTES}
 
 
 def handover_options(attributes: dict) -> list[str]:
@@ -133,7 +171,6 @@ def summarize_ad_detail(detail: dict) -> dict:
     attributes = detail_attributes(detail)
     title = detail.get("description")
     handover = handover_options(attributes)
-    ships = any("versand" in h.lower() for h in handover) if handover else None
     amount = to_float(tms.get("exact_price"))
     return {
         "id": detail.get("adId"),
@@ -141,11 +178,9 @@ def summarize_ad_detail(detail: dict) -> dict:
         "description": description or None,
         "price_amount": amount,
         "price": title_price.get("formattedPrice") if amount is None else None,
-        "status": matching.ad_status(title, detail)[0],
+        "status": _unless_active(matching.ad_status(title, detail)[0]),
         "condition": attributes.get("Zustand"),
         "handover": handover or None,
-        "ships": ships,
-        "pickup_only": None if ships is None else not ships,
         "seller": "privat" if tms.get("is_private") == "true" else "haendler",
         "seller_name": tms.get("seller_name"),
         "paylivery": detail.get("payliveryEnabled") or None,

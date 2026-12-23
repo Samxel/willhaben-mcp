@@ -1,8 +1,9 @@
-"""Car search: off-filter listings are dropped, makes and models are named."""
+"""Car search: the paid listing is dropped, makes and models are named."""
 
 import pytest
 
-from samples import car, search
+from samples import car, page_of, search
+from willhaben import autos
 
 pytestmark = pytest.mark.anyio
 
@@ -16,16 +17,23 @@ def bmw(wh):
     return wh
 
 
-async def test_a_paid_listing_outside_the_filters_is_dropped(bmw, call):
-    bmw.on("ad-search.willhaben.at", AUTOS, search([
-        car(1, "BMW 330d Touring", price=48880, year=2023, product_id=305),
-        car(2, "BMW 320d", price=6999, year=2010),
-        car(3, "BMW 318d", price=11490, year=2014),
-    ], rows_found=1713))
-    result = await call("search_autos", make="BMW", price_to=15000, year_from=2012)
-    assert [r["id"] for r in result["results"]] == ["3"]
-    assert result["dropped_off_filter"] == 2
-    assert result["rows_found"] == 1713
+async def test_the_paid_listing_on_top_is_dropped_and_replaced(bmw, call):
+    ads = [car(1, "BMW 330d Touring", price=48880, product_id=305, REFERER="pp")]
+    bmw.on("ad-search.willhaben.at", AUTOS, paged(ads + [car(i, "BMW 320d", price=6999) for i in range(2, 9)]))
+    first = await call("search_autos", make="BMW", rows=3)
+    assert [r["id"] for r in first["results"]] == ["2", "3", "4"]
+    second = await call("search_autos", make="BMW", rows=3, offset=first["next_offset"])
+    assert [r["id"] for r in second["results"]] == ["5", "6", "7"]
+
+
+@pytest.mark.parametrize("name, make_id", [("Volkswagen", "1065"), ("VW", "1065"), ("mercedes", "1036"),
+                                           ("Mercedes Benz", "1036"), ("Cupra", "10026")])
+def test_a_make_resolves_by_its_everyday_name(name, make_id):
+    assert autos.resolve_make(name) == make_id
+
+
+async def test_the_make_list_finds_an_everyday_name(call):
+    assert "VW" in [m["label"] for m in (await call("list_car_makes", query="Volkswagen"))["makes"]]
 
 
 async def test_hits_name_make_and_model(bmw, call):
@@ -37,10 +45,7 @@ async def test_hits_name_make_and_model(bmw, call):
 
 
 def paged(ads):
-    def respond(request):
-        offset, rows = int(request.url.params["offset"]), int(request.url.params["rows"])
-        return search(ads[offset:offset + rows], rows_found=len(ads))
-    return respond
+    return lambda request: page_of(ads, request)
 
 
 async def test_exclude_and_require_page_on_until_enough_cars_pass(bmw, call):

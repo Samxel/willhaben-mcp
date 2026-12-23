@@ -99,18 +99,20 @@ def summarize_immo(ad: dict) -> dict:
     """Like :func:`summaries.summarize_ad`, plus the property-specific fields."""
     result = summaries.summarize_ad(ad)
     attr = summaries.ad_attributes(ad)
-    living = summaries.to_float(attr.get("ESTATE_SIZE/LIVING_AREA") or attr.get("ESTATE_SIZE"))
+    plot = summaries.to_float(attr.get("PLOT/AREA"))
+    # on a plot ESTATE_SIZE only repeats the plot area
+    living = summaries.to_float(attr.get("ESTATE_SIZE/LIVING_AREA") or (None if plot else attr.get("ESTATE_SIZE")))
     price_per_m2 = summaries.to_float(attr.get("PRICE/SQUARE_METER"))
     if price_per_m2 is None and living and result["price_amount"]:
         price_per_m2 = round(result["price_amount"] / living, 2)
     result.update({
         "property_type": attr.get("PROPERTY_TYPE"),
         "living_area_m2": living,
-        "plot_area_m2": summaries.to_float(attr.get("PLOT/AREA")),
+        "plot_area_m2": plot,
         "rooms": attr.get("NUMBER_OF_ROOMS") or attr.get("NO_OF_ROOMS"),
-        "price_per_m2": round(price_per_m2, 2) if price_per_m2 is not None else None,
+        "price_per_m2": round(price_per_m2 or 0, 2) or None,
         "floor": attr.get("FLOOR"),
-        "district": attr.get("DISTRICT"),
-        "address": attr.get("ADDRESS"),
+        "outdoor": attr.get("FREE_AREA_TYPE_NAME"),
+        "ownership": attr.get("OWNAGETYPE"),
     })
     return result

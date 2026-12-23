@@ -181,14 +181,13 @@ async def _get_application_token(*, force_refresh: bool = False) -> str:
     return _app_token
 
 
-SortBy = Literal["actuality", "nearest", "price_asc", "price_desc", "relevance"]
+SortBy = Literal["actuality", "price_asc", "price_desc", "relevance"]
 Bundesland = Literal["burgenland", "kaernten", "niederoesterreich", "oberoesterreich",
                      "salzburg", "steiermark", "tirol", "vorarlberg", "wien", "andere_laender"]
 Seller = Literal["haendler", "privat"]
 
 sort = {
     "actuality": 1,
-    "nearest": 2,
     "price_asc": 3,
     "price_desc": 4,
     "relevance": 5,

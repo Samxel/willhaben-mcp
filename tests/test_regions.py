@@ -20,6 +20,9 @@ IMMO = "/restapi/v2/search/atz/2/"
     ("Mürzzuschlag", "Bruck-Mürzzuschlag"),
     ("Voecklabruck", "Vöcklabruck"),
     ("St. Poelten", "Sankt Pölten"),
+    ("St. Pölten-Land", "Sankt Pölten Land"),
+    ("Linz-Land", "Linz Land"),
+    ("Neusiedl", "Neusiedl am See"),
 ])
 def test_a_district_resolves_by_name_or_postcode(value, label):
     assert regions.resolve(value)["label"] == label
@@ -28,6 +31,8 @@ def test_a_district_resolves_by_name_or_postcode(value, label):
 def test_an_unknown_district_says_what_works():
     with pytest.raises(regions.ToolError, match="Vienna postcode"):
         regions.resolve("Atlantis")
+    with pytest.raises(regions.ToolError, match="Unknown district"):
+        regions.resolve("Gries")            # not Grieskirchen
 
 
 async def test_district_replaces_the_state_and_must_lie_in_it(wh, call):
@@ -44,3 +49,4 @@ async def test_a_postcode_filters_hits_and_a_vienna_one_narrows_the_search(wh, c
     result = await call("search_immobilien", property_type="Wohnung mieten", postcode="1070")
     assert [r["id"] for r in result["results"]] == ["1"]
     assert wh.sent(IMMO)[0].url.params["areaId"] == "117229"
+    assert "district" in (await call("search_immobilien", postcode="6020"))["note"]

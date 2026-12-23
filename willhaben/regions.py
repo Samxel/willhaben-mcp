@@ -29,9 +29,14 @@ BY_ID = {d["id"]: d for d in DISTRICTS}
 BY_POSTCODE = {d["postcode"]: d for d in DISTRICTS if d.get("postcode")}
 
 
-def _segments(label: str) -> list[str]:
+def _words(text: str) -> list[str]:
+    # hyphens and spaces are used at random ("Linz Land", "Wels-Land")
+    return re.findall(r"[a-z0-9]+", matching.fold(text))
+
+
+def _segments(label: str) -> list[list[str]]:
     # "Wien, 07. Bezirk, Neubau" -> its parts, so "Neubau" is an exact match
-    return [matching.norm(part) for part in label.split(",")]
+    return [_words(part) for part in label.split(",")]
 
 
 def resolve(value: Union[int, str]) -> dict:
@@ -43,9 +48,10 @@ def resolve(value: Union[int, str]) -> dict:
             return BY_ID[int(text)]
         if text in BY_POSTCODE:
             return BY_POSTCODE[text]
-    q = matching.norm(re.sub(r"^st\b\.?", "sankt", text, flags=re.I))
-    exact = [d for d in DISTRICTS if q == matching.norm(d["label"]) or q in _segments(d["label"])]
-    matches = exact or [d for d in DISTRICTS if q and q in matching.norm(d["label"])]
+    q = _words(re.sub(r"^st\b\.?", "sankt", text, flags=re.I))
+    exact = [d for d in DISTRICTS if q == _words(d["label"]) or q in _segments(d["label"])]
+    # whole words only: "Gries" is a part of Graz, not Grieskirchen
+    matches = exact or [d for d in DISTRICTS if q and set(q) <= set(_words(d["label"]))]
     if len(matches) == 1:
         return matches[0]
     if matches:
